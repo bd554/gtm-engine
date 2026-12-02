@@ -20,8 +20,9 @@ vercel login
 ### 3. Link to GitHub Repository
 ```bash
 cd /path/to/gtm-engine
-vercel link --name gtm-engine --confirm
-# Or use your own project name
+vercel link --project gtm-engine --yes
+# Or create a new project interactively:
+# vercel --confirm
 ```
 
 ### 4. Create Database (one-time)

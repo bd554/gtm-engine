@@ -43,3 +43,6 @@ next-env.d.ts
 # Claude runs: the agent key file and the setup checklist
 .env.agent
 setup-progress.md
+
+.vercel
+.env*

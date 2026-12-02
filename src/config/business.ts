@@ -142,8 +142,8 @@ export const business: BusinessConfig = {
     adjective: "English-speaking",
     currency: "USD",
     locale: "en-US",
-    timezone: "America/New_York",
-    utcOffset: "-05:00",
+    timezone: "Asia/Kolkata",
+    utcOffset: "+05:30",
     evidence:
       "USD budgets, US/UK/Australian domains, English language, mentions of Realtor.com, Zillow, Rightmove, PropertyGuru, local news sites, +1, +44, +61, +971, +64, +20 or +353 country codes, \"US-based\", \"UK-based\", \"Australia-based\", Canadian provinces",
     notInMarket: "budgets only in EUR, Asian languages, non-English domains, references to local Asian/Latin markets only",

@@ -4,14 +4,14 @@
       "Bash(git *)",
       "Bash(npm *)",
       "Bash(node *)",
+      "Bash(vercel *)",
       "Edit(.claude/**)",
-      "Edit(README.md)",
-      "Edit(BUILD_FIX.md)",
+      "Edit(deploy.md)",
       "Grep",
       "Glob",
       "Agent"
     ],
-    "defaultMode": "default"
+    "defaultMode": "auto"
   },
   "hooks": {
     "PreToolUse": [
