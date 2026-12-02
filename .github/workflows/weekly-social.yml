@@ -1,0 +1,44 @@
+# Weekly Instagram numbers.
+#
+# Every Sunday evening, this calls /api/cron/social, which reads the company's
+# and the team's own posts and numbers from the official Instagram API and
+# saves them on the content calendar. It never posts anything. Accounts
+# without a token (INSTAGRAM_TOKENS) are skipped. Uses the same APP_URL and
+# CRON_SECRET repository secrets as the hourly run.
+#
+# Run it by hand from the Actions tab with "Run workflow".
+
+name: Weekly Instagram numbers
+
+on:
+  schedule:
+    # 17:00 UTC on Sunday. Change it to suit your time zone.
+    - cron: "0 17 * * 0"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: weekly-social
+  cancel-in-progress: false
+
+jobs:
+  social:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call /api/cron/social
+        shell: bash
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Add the APP_URL and CRON_SECRET repository secrets first."
+            exit 1
+          fi
+          curl --silent --show-error --fail-with-body --max-time 90 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$APP_URL/api/cron/social" | tee response.json
+          echo
+          python3 -m json.tool response.json || true

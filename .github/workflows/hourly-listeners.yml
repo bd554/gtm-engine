@@ -1,0 +1,53 @@
+# Hourly listener run.
+#
+# Calls /api/cron/listeners once an hour. That run pulls new listener posts
+# into the app and has Claude check them and turn the good ones into leads
+# (each new lead can ping Slack). It never sends email.
+#
+# GitHub doesn't guarantee scheduled runs, so you may want a backup that calls
+# the same endpoint (vercel.json has a once-a-day Vercel Cron; any cron works).
+#
+# Add two repository secrets (GitHub → Settings → Secrets and variables →
+# Actions → New repository secret):
+#   APP_URL      The app's public address, no trailing slash,
+#                e.g. https://gtm.example.com
+#   CRON_SECRET  The same value as CRON_SECRET in the app's environment
+#                (a long random string).
+#
+# Run it by hand from the Actions tab with "Run workflow".
+
+name: Hourly listeners
+
+on:
+  schedule:
+    # Minute 37 UTC, off the busy top of the hour. Change it to suit your time zone.
+    - cron: "37 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: hourly-listeners
+  cancel-in-progress: false
+
+jobs:
+  listeners:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call /api/cron/listeners
+        # bash with pipefail, so a failed curl fails the step even through `tee`
+        shell: bash
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Add the APP_URL and CRON_SECRET repository secrets first (see the comment at the top of this file)."
+            exit 1
+          fi
+          curl --silent --show-error --fail-with-body --max-time 90 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$APP_URL/api/cron/listeners" | tee response.json
+          echo
+          python3 -m json.tool response.json || true

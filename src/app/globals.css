@@ -1,0 +1,159 @@
+@import "tailwindcss";
+
+/*
+ * GTM Engine design tokens: a warm light page, ink type, one accent (blue),
+ * white "sticker" cards with ink outlines and a hard offset shadow, dark
+ * buttons. Funnel Display for headings, Plus Jakarta Sans for everything else.
+ * Change the colours here to match your own brand.
+ */
+:root {
+  --cream: #f2efec;
+  --cream-deep: #e8e3de;
+  --paper: #ffffff;
+  --ink: #0b0e16;
+  --ink-2: #3b3f4a;
+  --muted: #6b6f78;
+  --line: #d9d4ce;
+  --line-strong: #0b0e16;
+  --brand: rgb(23, 71, 216);
+  --brand-ui: #1e68fd;
+  /* Blue for text and links: #1e68fd is 4.1:1 on the page colour, under the 4.5:1 text minimum; this is 5:1 or more on every background. Fills keep --brand-ui. */
+  --brand-text: #1858e0;
+  --brand-soft: #e3eaff;
+  --ok: #34b27b;
+  --ok-soft: #dcf3e8;
+  --warn: #ffb000;
+  --warn-soft: #fff1cc;
+  --bad: #d64545;
+  --bad-soft: #fbe2e2;
+  --idle: #8a8f99;
+  --idle-soft: #ebe9e6;
+}
+
+@theme inline {
+  --color-cream: var(--cream);
+  --color-cream-deep: var(--cream-deep);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-brand: var(--brand);
+  --color-brand-ui: var(--brand-ui);
+  --color-brand-text: var(--brand-text);
+  --color-brand-soft: var(--brand-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-idle: var(--idle);
+  --color-idle-soft: var(--idle-soft);
+
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-funnel), var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-instrument), Georgia, serif;
+
+  --shadow-sticker: 4px 4px 0 0 var(--ink);
+  --shadow-sticker-sm: 2px 2px 0 0 var(--ink);
+  --radius-sticker: 14px;
+}
+
+html {
+  background: var(--cream);
+  color: var(--ink);
+}
+
+body {
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--brand);
+  color: #fff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* Native form controls pick up the brand accent. */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--brand);
+}
+
+/* A solid accent block behind a key word, for the one word a heading leans on. */
+.brush {
+  position: relative;
+  display: inline-block;
+  z-index: 0;
+  color: #fff;
+  padding: 0 0.18em;
+}
+.brush::before {
+  content: "";
+  position: absolute;
+  inset: -0.04em -0.08em 0 -0.08em;
+  background: var(--brand-ui);
+  border-radius: 6px;
+  transform: rotate(-1.2deg);
+  z-index: -1;
+}
+
+/*
+ * Our own dropdown arrow, 12px inside the right border (the browser's own one
+ * sits against the border on macOS). Used by <Select>.
+ */
+.select-chevron {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b6f78' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px 16px;
+  padding-right: 38px;
+  text-overflow: ellipsis;
+}
+
+/* Tables scroll sideways inside their card on phones. */
+.table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Calendar grid cells keep a sensible height. */
+.cal-cell {
+  min-height: 96px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Toasts rise in (components/ui/toast.tsx). Reduced motion turns this off above. */
+@keyframes hq-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.hq-toast {
+  animation: hq-toast-in 200ms cubic-bezier(0, 0.4, 0, 1);
+}
+
+/* The row J / K has lit in a list (components/ui/list-keys.tsx). */
+[data-row][data-active] {
+  background: color-mix(in srgb, var(--cream) 75%, transparent);
+  box-shadow: inset 2px 0 0 var(--brand-ui);
+}
