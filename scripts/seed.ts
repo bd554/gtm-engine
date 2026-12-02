@@ -13,12 +13,17 @@ import * as schema from "../src/db/schema";
 import { SEED_ACCOUNTS, SEED_CHANNELS, SEED_PLAYBOOK } from "../src/db/seed-data";
 
 async function connect() {
-  const url = (process.env.DATABASE_URL || "").trim();
+  // Neon's direct (unpooled) connection is safer for schema visibility after migrations
+  const url = (process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL || "").trim();
   if (url) {
-    console.log("Connecting to Postgres database...");
+    console.log("Connecting to Postgres database (using unpooled for schema visibility)...");
     const { drizzle } = await import("drizzle-orm/postgres-js");
     const postgres = (await import("postgres")).default;
-    const client = postgres(url, { max: 1, prepare: false, connection_timeout: 10 });
+    const client = postgres(url, {
+      max: 1,
+      prepare: false,
+      connect_timeout: 30,
+    });
     return { db: drizzle(client, { schema }), close: () => client.end() };
   }
   if (process.env.VERCEL) {
@@ -36,26 +41,68 @@ async function connect() {
 
 async function main() {
   const { db, close } = await connect();
-  const count = async (table: typeof schema.channels | typeof schema.playbook | typeof schema.socialAccounts | typeof schema.users) =>
-    (await db.select({ n: sql<number>`count(*)::int` }).from(table))[0].n;
 
-  if ((await count(schema.channels)) === 0) {
-    await db.insert(schema.channels).values(SEED_CHANNELS.map((c, i) => ({ ...c, sortOrder: i })));
-    console.log(`Added ${SEED_CHANNELS.length} channels.`);
-  } else {
-    console.log("Channels already exist, skipping.");
+  // Simple insert - rely on ON CONFLICT DO NOTHING for idempotency
+  // The channels table should exist after migrations
+  try {
+    await db
+      .insert(schema.channels)
+      .values(SEED_CHANNELS.map((c, i) => ({ ...c, sortOrder: i })))
+      .onConflictDoNothing();
+    console.log(`Channels seeded (upsert with on conflict do nothing).`);
+  } catch (err: any) {
+    // If channels table doesn't exist, try to create it or wait
+    if (err.message?.includes("does not exist")) {
+      console.log("Channels table not ready, waiting...");
+      await new Promise(r => setTimeout(r, 5000));
+      await db
+        .insert(schema.channels)
+        .values(SEED_CHANNELS.map((c, i) => ({ ...c, sortOrder: i })))
+        .onConflictDoNothing();
+      console.log(`Channels seeded after retry.`);
+    } else {
+      throw err;
+    }
   }
-  if ((await count(schema.playbook)) === 0) {
-    await db.insert(schema.playbook).values(SEED_PLAYBOOK.map((p, i) => ({ ...p, sortOrder: i })));
-    console.log(`Added ${SEED_PLAYBOOK.length} playbook rows.`);
-  } else {
-    console.log("Playbook already exists, skipping.");
+
+  try {
+    await db
+      .insert(schema.playbook)
+      .values(SEED_PLAYBOOK.map((p, i) => ({ ...p, sortOrder: i })))
+      .onConflictDoNothing();
+    console.log(`Playbook seeded (upsert with on conflict do nothing).`);
+  } catch (err: any) {
+    if (err.message?.includes("does not exist")) {
+      console.log("Playbook table not ready, waiting...");
+      await new Promise(r => setTimeout(r, 5000));
+      await db
+        .insert(schema.playbook)
+        .values(SEED_PLAYBOOK.map((p, i) => ({ ...p, sortOrder: i })))
+        .onConflictDoNothing();
+      console.log(`Playbook seeded after retry.`);
+    } else {
+      throw err;
+    }
   }
-  if ((await count(schema.socialAccounts)) === 0) {
-    await db.insert(schema.socialAccounts).values(SEED_ACCOUNTS.map((a, i) => ({ ...a, sortOrder: i })));
-    console.log(`Added ${SEED_ACCOUNTS.length} social accounts.`);
-  } else {
-    console.log("Social accounts already exist, skipping.");
+
+  try {
+    await db
+      .insert(schema.socialAccounts)
+      .values(SEED_ACCOUNTS.map((a, i) => ({ ...a, sortOrder: i })))
+      .onConflictDoNothing();
+    console.log(`Social accounts seeded (upsert with on conflict do nothing).`);
+  } catch (err: any) {
+    if (err.message?.includes("does not exist")) {
+      console.log("Social accounts table not ready, waiting...");
+      await new Promise(r => setTimeout(r, 5000));
+      await db
+        .insert(schema.socialAccounts)
+        .values(SEED_ACCOUNTS.map((a, i) => ({ ...a, sortOrder: i })))
+        .onConflictDoNothing();
+      console.log(`Social accounts seeded after retry.`);
+    } else {
+      throw err;
+    }
   }
 
   const admins = (process.env.ADMIN_EMAILS ?? "")
