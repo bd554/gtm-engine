@@ -1,4 +1,18 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(git *)",
+      "Bash(npm *)",
+      "Bash(node *)",
+      "Edit(.claude/**)",
+      "Edit(README.md)",
+      "Edit(BUILD_FIX.md)",
+      "Grep",
+      "Glob",
+      "Agent"
+    ],
+    "defaultMode": "default"
+  },
   "hooks": {
     "PreToolUse": [
       {
