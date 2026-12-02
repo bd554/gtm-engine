@@ -13,16 +13,24 @@ import * as schema from "../src/db/schema";
 import { SEED_ACCOUNTS, SEED_CHANNELS, SEED_PLAYBOOK } from "../src/db/seed-data";
 
 async function connect() {
-  const url = process.env.DATABASE_URL;
+  const url = (process.env.DATABASE_URL || "").trim();
   if (url) {
+    console.log("Connecting to Postgres database...");
     const { drizzle } = await import("drizzle-orm/postgres-js");
     const postgres = (await import("postgres")).default;
-    const client = postgres(url, { max: 1, prepare: false });
+    const client = postgres(url, { max: 1, prepare: false, connection_timeout: 10 });
     return { db: drizzle(client, { schema }), close: () => client.end() };
   }
+  if (process.env.VERCEL) {
+    throw new Error("DATABASE_URL is not set in Vercel. Add it in Vercel → Settings → Environment Variables.");
+  }
+  console.log("DATABASE_URL not set, using local PGlite database...");
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
-  const client = new PGlite(process.env.PGLITE_DIR ?? "./.data/pglite");
+  const { mkdirSync } = await import("node:fs");
+  const dir = process.env.PGLITE_DIR ?? "./.data/pglite";
+  mkdirSync(dir, { recursive: true });
+  const client = new PGlite(dir);
   return { db: drizzle(client, { schema }), close: () => client.close() };
 }
 
@@ -34,14 +42,20 @@ async function main() {
   if ((await count(schema.channels)) === 0) {
     await db.insert(schema.channels).values(SEED_CHANNELS.map((c, i) => ({ ...c, sortOrder: i })));
     console.log(`Added ${SEED_CHANNELS.length} channels.`);
+  } else {
+    console.log("Channels already exist, skipping.");
   }
   if ((await count(schema.playbook)) === 0) {
     await db.insert(schema.playbook).values(SEED_PLAYBOOK.map((p, i) => ({ ...p, sortOrder: i })));
     console.log(`Added ${SEED_PLAYBOOK.length} playbook rows.`);
+  } else {
+    console.log("Playbook already exists, skipping.");
   }
   if ((await count(schema.socialAccounts)) === 0) {
     await db.insert(schema.socialAccounts).values(SEED_ACCOUNTS.map((a, i) => ({ ...a, sortOrder: i })));
     console.log(`Added ${SEED_ACCOUNTS.length} social accounts.`);
+  } else {
+    console.log("Social accounts already exist, skipping.");
   }
 
   const admins = (process.env.ADMIN_EMAILS ?? "")
