@@ -7,6 +7,7 @@ import "server-only";
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { env } from "./env";
+import { AUTH_ENABLED } from "./auth";
 
 function safeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
@@ -19,8 +20,13 @@ function bearer(req: Request): string {
   return h.toLowerCase().startsWith("bearer ") ? h.slice(7).trim() : "";
 }
 
-/** Returns a 401/503 response when the request is not allowed, else null. */
+/** Returns a 401/503 response when the request is not allowed, else null. In auth-disabled mode, skips the key check. */
 export function checkIngestKey(req: Request): NextResponse | null {
+  // In auth-disabled mode, the API is effectively open (no login required)
+  // The ingest key is for agent authentication only - skip it when auth is disabled
+  if (!AUTH_ENABLED) {
+    return null;
+  }
   if (!env.ingestApiKey) {
     return NextResponse.json({ error: "INGEST_API_KEY is not set on the server." }, { status: 503 });
   }
@@ -30,6 +36,10 @@ export function checkIngestKey(req: Request): NextResponse | null {
 }
 
 export function checkCronKey(req: Request): NextResponse | null {
+  // In auth-disabled mode, the API is open
+  if (!AUTH_ENABLED) {
+    return null;
+  }
   if (!env.cronSecret) {
     return NextResponse.json({ error: "CRON_SECRET is not set on the server." }, { status: 503 });
   }
@@ -46,6 +56,14 @@ export type RunTrigger = "github" | "vercel" | "task";
  * Cron), or the ingest key, which a backup scheduled task can use as a second timer.
  */
 export function checkRunKey(req: Request): { by: RunTrigger } | { denied: NextResponse } {
+  // In auth-disabled mode, accept any key (or no key)
+  if (!AUTH_ENABLED) {
+    const key = bearer(req);
+    if (!key) return { by: "task" }; // No key = run as task
+    if (env.cronSecret && safeEqual(key, env.cronSecret)) return { by: "vercel" };
+    if (env.ingestApiKey && safeEqual(key, env.ingestApiKey)) return { by: "task" };
+    return { by: "task" }; // In auth-disabled mode, accept anything
+  }
   if (!env.cronSecret && !env.ingestApiKey) {
     return { denied: NextResponse.json({ error: "Neither CRON_SECRET nor INGEST_API_KEY is set on the server." }, { status: 503 }) };
   }

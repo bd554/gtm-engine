@@ -144,13 +144,14 @@ function bySourceAndStatus(rows: { source: string; status: string; n: number }[]
 }
 
 export async function GET(req: Request) {
-  const denied = checkIngestKey(req);
-  if (denied) return denied;
-
-  // In auth-disabled mode, return minimal context without database access
+  // In auth-disabled mode, the API is open (no login required for the webapp)
+  // The ingest key is for agent authentication only - skip it when auth is disabled
   if (!AUTH_ENABLED) {
     return NextResponse.json(getMinimalContext());
   }
+
+  const denied = checkIngestKey(req);
+  if (denied) return denied;
 
   const db = await getDb();
   const today = todayIST();
