@@ -7,10 +7,16 @@
  *
  * Fake demo data for local testing: run `npm run dev` and open
  * http://localhost:3000/api/dev/seed-demo (works only locally).
+ *
+ * Note: When AUTH_ENABLED=false (auth-disabled mode), user seeding is skipped
+ * because the synthetic admin provides access without needing a users table.
  */
 import { sql } from "drizzle-orm";
 import * as schema from "../src/db/schema";
 import { SEED_ACCOUNTS, SEED_CHANNELS, SEED_PLAYBOOK } from "../src/db/seed-data";
+
+/** Check if authentication is enabled (reads from env to avoid imports that might fail) */
+const AUTH_ENABLED = process.env.AUTH_ENABLED !== "false";
 
 async function connect() {
   // Neon's direct (unpooled) connection is safer for schema visibility after migrations
@@ -109,13 +115,20 @@ async function main() {
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
-  for (const email of admins) {
-    await db
-      .insert(schema.users)
-      .values({ email, name: "", role: "admin" })
-      .onConflictDoNothing();
+
+  // In auth-disabled mode, skip creating users - the synthetic admin handles auth
+  if (!AUTH_ENABLED) {
+    console.log("Auth disabled: skipping user seeding (using synthetic admin)");
+  } else {
+    for (const email of admins) {
+      await db
+        .insert(schema.users)
+        .values({ email, name: "", role: "admin" })
+        .onConflictDoNothing();
+    }
+    if (admins.length) console.log(`Admins ensured: ${admins.join(", ")}`);
+    else console.log("No ADMIN_EMAILS set, no users created");
   }
-  if (admins.length) console.log(`Admins ensured: ${admins.join(", ")}`);
 
   await close();
 }
