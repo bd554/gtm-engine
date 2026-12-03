@@ -7,6 +7,7 @@ import { Toaster } from "@/components/ui";
 import { NAV } from "@/components/shell/nav";
 import { dmsWaitingCount } from "@/lib/reach-out";
 import { GROW_TRACK, OUT_OF_FUNNEL } from "@/lib/vocab";
+import { safeSidebarBadges } from "@/lib/db-safe";
 
 export const dynamic = "force-dynamic";
 
@@ -25,16 +26,26 @@ async function logout() {
  * sidebar and the page never disagree.
  */
 async function sidebarBadges(): Promise<Record<string, number>> {
-  const db = await getDb();
-  const [[{ newLeads }], [{ drafts }], dms] = await Promise.all([
-    db
-      .select({ newLeads: sql<number>`count(*)::int` })
-      .from(schema.leads)
-      .where(and(eq(schema.leads.side, "client"), eq(schema.leads.archived, false), notInArray(schema.leads.status, [...OUT_OF_FUNNEL]), ne(schema.leads.track, GROW_TRACK))),
-    db.select({ drafts: sql<number>`count(*)::int` }).from(schema.outbox).where(eq(schema.outbox.status, "Drafted")),
-    dmsWaitingCount(),
-  ]);
-  return { newLeads, reachOut: drafts + dms };
+  // In auth-disabled mode, use safe queries that return 0 when DB tables don't exist
+  if (!AUTH_ENABLED) {
+    return safeSidebarBadges();
+  }
+  try {
+    const db = await getDb();
+    const [[{ newLeads }], [{ drafts }], dms] = await Promise.all([
+      db
+        .select({ newLeads: sql<number>`count(*)::int` })
+        .from(schema.leads)
+        .where(and(eq(schema.leads.side, "client"), eq(schema.leads.archived, false), notInArray(schema.leads.status, [...OUT_OF_FUNNEL]), ne(schema.leads.track, GROW_TRACK))),
+      db.select({ drafts: sql<number>`count(*)::int` }).from(schema.outbox).where(eq(schema.outbox.status, "Drafted")),
+      dmsWaitingCount(),
+    ]);
+    return { newLeads, reachOut: drafts + dms };
+  } catch (error) {
+    // If database tables don't exist, return 0 counts
+    console.error("sidebarBadges() database error:", error);
+    return { newLeads: 0, reachOut: 0 };
+  }
 }
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
