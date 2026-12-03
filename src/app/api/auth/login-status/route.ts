@@ -6,7 +6,7 @@
  * (src/lib/auth.ts, claimApprovedLogin).
  *
  * Answers only { status: "waiting" | "signed_in" }, the same for any email, so
- * it can't be used to find out who is on the team. Public: the proxy skips
+ * it can't be used to find out who is on the team. Public: the middleware skips
  * /api/, and there is no session yet.
  */
 import { NextResponse, type NextRequest } from "next/server";

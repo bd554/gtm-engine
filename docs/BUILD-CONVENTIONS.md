@@ -20,7 +20,7 @@ Everything business-specific lives in **`src/config/business.ts`**: the company 
 
 - **Framework:** Next.js 16 (App Router, Turbopack), React 19, TypeScript strict, Tailwind CSS v4.
   - **This may not be the Next.js in your training data.** Check `node_modules/next/dist/docs/` when unsure.
-  - `middleware.ts` is now `src/proxy.ts`.
+  - `middleware.ts` is at the project root.
   - `params` and `searchParams` are Promises: `const { id } = await params`.
   - Use the global `PageProps<"/route/[id]">` and `LayoutProps<"/route">` types; they are generated, so run `npm run typecheck`.
   - `cookies()` and `headers()` are async.
@@ -40,7 +40,7 @@ These files are used everywhere. Change them only when you mean to change behavi
 - `src/config/business.ts` (the business fit) and `src/db/*`
 - These `src/lib` files: `auth.ts`, `rbac.ts`, `settings.ts`, `env.ts`, `leads.ts`, `outreach.ts`, `notify.ts`, `email.ts`, `ai.ts`, `dates.ts`, `format.ts`, `vocab.ts`, `score.ts`, `brief-types.ts`, `api-auth.ts`, `dev.ts`, `demo.ts`
 - `src/components/ui/*`, `src/components/shell/*`
-- `src/app/layout.tsx`, `src/app/(app)/layout.tsx`, `src/app/globals.css`, `src/proxy.ts`
+- `src/app/layout.tsx`, `src/app/(app)/layout.tsx`, `src/app/globals.css`, `middleware.ts`
 - `package.json` (prefer what's installed: lucide-react, clsx, date-fns, zod, drizzle-orm and @anthropic-ai/sdk)
 
 ## Use the foundation
