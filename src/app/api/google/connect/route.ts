@@ -6,7 +6,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { gmailConfigured, googleAuthUrl, signState } from "@/lib/gmail";
 import { senderFor } from "@/lib/sender";
@@ -16,8 +16,7 @@ export const dynamic = "force-dynamic";
 const STATE_COOKIE = "ih_gmail_state";
 
 export async function GET() {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.redirect(`${env.appUrl}/login?next=%2Freach-out`);
+  const user = await requireUser();
   if (!user.permissions.has("outbox.send")) return NextResponse.redirect(`${env.appUrl}/reach-out?gmail=no-permission`);
   if (!gmailConfigured()) return NextResponse.redirect(`${env.appUrl}/reach-out?gmail=not-set-up`);
   const sender = await senderFor(user.email);

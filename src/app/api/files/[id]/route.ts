@@ -6,7 +6,7 @@
  */
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -31,8 +31,7 @@ function text(body: string, status: number) {
 }
 
 export async function GET(_req: Request, ctx: RouteContext<"/api/files/[id]">) {
-  const user = await getCurrentUser();
-  if (!user) return text("Sign in to see this file.", 401);
+  const user = await requireUser();
   if (!user.permissions.has("inbound.view")) return text("You don't have access to this file.", 403);
 
   const { id: raw } = await ctx.params;

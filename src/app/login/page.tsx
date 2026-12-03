@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { getCurrentUser, getPendingLogin, safeNext } from "@/lib/auth";
+import { getCurrentUser, getPendingLogin, safeNext, AUTH_ENABLED } from "@/lib/auth";
 import { LoginForm } from "./login-form";
 import { business } from "@/config/business";
 
@@ -9,6 +9,12 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const sp = await searchParams;
   const next = safeNext(sp.next);
+
+  // If auth is disabled, redirect to the next page (or home)
+  if (!AUTH_ENABLED) {
+    redirect(next || "/");
+  }
+
   if (await getCurrentUser()) redirect(next || "/");
   const expired = sp.e === "expired";
   // A phone often reloads this tab after a trip to the mail app: pick up the wait where it was.

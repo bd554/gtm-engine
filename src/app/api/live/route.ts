@@ -13,14 +13,13 @@
 import { NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { syncGmailSoon } from "@/lib/gmail-sync";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  const user = await requireUser();
   const db = await getDb();
   const rows = await db.execute(sql`
     select concat_ws('|',

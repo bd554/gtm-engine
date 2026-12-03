@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
-import { requirePermission } from "@/lib/auth";
+import { requirePermission, AUTH_ENABLED } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { fstr, normEmail, optInt } from "@/lib/format";
 import { ALL_PERMISSIONS, DEFAULT_MEMBER_PERMISSIONS, type Permission } from "@/lib/rbac";
@@ -32,7 +32,8 @@ export async function addPerson(formData: FormData): Promise<ActionResult> {
     .returning({ id: schema.users.id });
   if (!inserted.length) return { ok: false, message: "That email is already on the team. Edit them in the list instead." };
   revalidatePath("/team");
-  return { ok: true, message: `Added. They sign in at ${env.appUrl}/login with ${email} and get a link. No invite email is sent, so tell them yourself.` };
+  const loginInfo = AUTH_ENABLED ? `sign in at ${env.appUrl}/login with ${email} and get a link. ` : "";
+  return { ok: true, message: `Added. ${loginInfo}No invite email is sent, so tell them yourself.` };
 }
 
 /** Change name, role or active (the Edit pop-up). Never leaves the team without an active admin. */
@@ -75,7 +76,7 @@ export async function updatePerson(formData: FormData): Promise<ActionResult> {
   return { ok: true, message: "Saved." };
 }
 
-/** End every session a person has (they sign in again with a new link). Signing yourself out goes to the sign-in page. */
+/** End every session a person has (they sign in again with a new link). Signing yourself out goes to the sign-in page (or home if auth is disabled). */
 export async function signOutEverywhere(formData: FormData): Promise<ActionResult> {
   const me = await requirePermission("team.manage");
   const id = optInt(formData.get("id"));
@@ -84,7 +85,7 @@ export async function signOutEverywhere(formData: FormData): Promise<ActionResul
   const target = await db.query.users.findFirst({ where: eq(schema.users.id, id) });
   if (!target) return { ok: false, message: "Couldn't find that person. Reload the page." };
   await db.delete(schema.sessions).where(eq(schema.sessions.userId, id));
-  if (id === me.id) redirect("/login");
+  if (id === me.id) redirect(AUTH_ENABLED ? "/login" : "/");
   revalidatePath("/team");
   return { ok: true, message: `${target.name || target.email} is signed out everywhere.` };
 }

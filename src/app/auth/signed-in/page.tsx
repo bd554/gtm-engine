@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { getCurrentUser, safeNext } from "@/lib/auth";
+import { getCurrentUser, safeNext, AUTH_ENABLED } from "@/lib/auth";
 import { ButtonLink } from "@/components/ui";
 
 export const metadata = { title: "Signed in" };
@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function SignedInPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  if (!user) redirect(AUTH_ENABLED ? "/login" : "/");
   const sp = await searchParams;
   const next = safeNext(sp.next) || "/";
 

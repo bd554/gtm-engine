@@ -1,6 +1,8 @@
 /**
- * Email sign-in: one email carries a 6-digit code and a one-time link
- * (made smooth on phones).
+ * Authentication module. In production mode with Resend configured, users sign in
+ * via email with a 6-digit code and one-time link. When login is disabled (no
+ * RESEND_API_KEY in production or explicitly disabled), the first admin email
+ * is auto-authenticated as the default user.
  *
  * 1. Someone types their email on /login. The browser gets an httpOnly cookie
  *    (LOGIN_COOKIE) holding a fresh random nonce; only its SHA-256 goes on the
@@ -35,6 +37,9 @@ import type { User } from "@/db/schema";
 import { env } from "./env";
 import { type Permission, permissionsFor } from "./rbac";
 import { getSetting } from "./settings";
+
+/** Whether email-based authentication is enabled. Disabled if RESEND_API_KEY is missing in production or explicitly disabled. */
+export const AUTH_ENABLED = env.resendApiKey !== undefined || !env.isProd;
 
 export const SESSION_COOKIE = "ih_session";
 const SESSION_DAYS = 30;
@@ -87,10 +92,43 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   return { ...row.user, permissions: permissionsFor(row.user.role, memberPerms as Permission[]) };
 });
 
-/** For pages and server actions: the user, or redirect to /login. */
+/**
+ * Get a synthetic admin user when auth is disabled (no RESEND_API_KEY in production).
+ * Used for owner-only access without email authentication.
+ */
+async function getSyntheticAdmin(): Promise<CurrentUser> {
+  const adminEmail = env.adminEmails[0] ?? "admin@example.com";
+  const memberPerms = await getSetting("rbac.memberPermissions");
+
+  return {
+    id: 0,
+    email: adminEmail,
+    name: business.sender.name,
+    role: "admin",
+    active: true,
+    sendFrom: business.sender.email,
+    bookingUrl: business.bookingLink,
+    title: business.sender.title,
+    lastLoginAt: new Date(),
+    createdAt: new Date(),
+    permissions: permissionsFor("admin", memberPerms as Permission[]),
+  };
+}
+
+/**
+ * For pages and server actions: the user, or a default admin if auth is disabled.
+ * In production without RESEND_API_KEY, provides a synthetic admin user so
+ * the app remains functional for owner-only use.
+ */
 export async function requireUser(): Promise<CurrentUser> {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  if (!user) {
+    if (!AUTH_ENABLED) {
+      // Return synthetic admin when auth is disabled
+      return getSyntheticAdmin();
+    }
+    redirect("/login");
+  }
   return user;
 }
 

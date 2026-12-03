@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { and, eq, ne, notInArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
-import { endSession, getCurrentUser } from "@/lib/auth";
+import { endSession, requireUser, AUTH_ENABLED } from "@/lib/auth";
 import { Sidebar } from "@/components/shell/sidebar";
 import { Toaster } from "@/components/ui";
 import { NAV } from "@/components/shell/nav";
@@ -13,7 +13,10 @@ export const dynamic = "force-dynamic";
 async function logout() {
   "use server";
   await endSession();
-  redirect("/login");
+  if (AUTH_ENABLED) {
+    redirect("/login");
+  }
+  redirect("/");
 }
 
 /**
@@ -35,8 +38,7 @@ async function sidebarBadges(): Promise<Record<string, number>> {
 }
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
-  const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  const user = await requireUser();
 
   const groups = NAV.map((g) => ({ ...g, items: g.items.filter((i) => user.permissions.has(i.perm)) })).filter((g) => g.items.length);
   const badges = await sidebarBadges();

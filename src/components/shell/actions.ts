@@ -6,14 +6,14 @@
  */
 import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { leadTier } from "@/lib/score-words";
 
 export type QuickLead = { id: number; title: string; sub: string; tier: string; status: string };
 
 export async function searchLeadsQuick(q: string): Promise<QuickLead[]> {
-  const user = await getCurrentUser();
-  if (!user || !user.permissions.has("leads.view")) return [];
+  const user = await requireUser();
+  if (!user.permissions.has("leads.view")) return [];
   const term = (q ?? "").trim().slice(0, 80);
   if (term.length < 2) return [];
   const like = `%${term.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;

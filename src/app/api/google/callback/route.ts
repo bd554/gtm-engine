@@ -5,7 +5,7 @@
  * the (encrypted) refresh token. Back to Reach out with ?gmail=<result>.
  */
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { exchangeCode, GMAIL_SCOPES, readState, saveGmailConnection } from "@/lib/gmail";
 import { senderFor } from "@/lib/sender";
@@ -23,8 +23,7 @@ function back(result: string, extra = ""): NextResponse {
 export async function GET(req: Request) {
   const url = new URL(req.url);
   if (url.searchParams.get("error")) return back("cancelled");
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.redirect(`${env.appUrl}/login?next=%2Freach-out`);
+  const user = await requireUser();
   const nonce = req.headers.get("cookie")?.match(new RegExp(`(?:^|;\\s*)${STATE_COOKIE}=([^;]+)`))?.[1] ?? "";
   const state = readState(url.searchParams.get("state") ?? "", nonce);
   if (!state || state.login !== user.email.toLowerCase()) return back("expired");
