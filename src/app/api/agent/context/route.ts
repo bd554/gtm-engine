@@ -23,8 +23,98 @@ import { claimedNotMarked } from "@/lib/nudges";
 import { prospeoAccount } from "@/lib/fast-track";
 import { isTracked, openStats, openTrackingSince } from "@/lib/opens";
 import { pageUrl, senderPages } from "@/lib/pages";
+import { AUTH_ENABLED } from "@/lib/auth";
+import { business } from "@/config/business";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Returns minimal context data for auth-disabled mode.
+ * Used when DATABASE_URL is not set or AUTH_ENABLED = false.
+ */
+function getMinimalContext(): Record<string, unknown> {
+  const today = todayIST();
+  return {
+    today,
+    sending: {
+      via: "gmail",
+      pageLinks: {},
+      openedInGmailNotMarked: [],
+    },
+    corrections: [],
+    rescuedPosts: [],
+    lessons: [],
+    settings: {
+      dailyCap: 50,
+      sentToday: 0,
+      remainingToday: 50,
+      optOutLine: "Reply STOP to unsubscribe",
+      requireOptOut: true,
+      verifiedOnly: false,
+      maxBouncesPerDay: 5,
+      signalMaxAgeHours: 24,
+      emailFinderOrder: [],
+      toolDailyCaps: {},
+      capsLeftToday: {},
+      creditPlan: {
+        tolerancePct: 0.1,
+        tools: {},
+        snitchfeed: { active: false, limit: 0, usedToday: 0 },
+        note: "Database not available in auth-disabled mode",
+      },
+      claude: {
+        dailyBudgetUsd: 0,
+        dailyLimitUsd: 0,
+        spentTodayUsd: 0,
+        monthlyBudgetUsd: 0,
+        spentMonthUsd: 0,
+        stopped: null,
+      },
+    },
+    toolUsage: { today: {}, last7Days: {}, thisMonth: {} },
+    openLeads: [],
+    growAccounts: { dailyTarget: 0, open: 0, addedToday: 0, withoutEmail: [], notContactedYet: 0 },
+    reachedOutYesterday: [],
+    emailOpens: {
+      since: null,
+      note: "Database not available",
+      last7Days: {},
+      last30Days: {},
+      firstEmails7Days: {},
+    },
+    prospeo: { active: false, limit: 0, usedToday: 0 },
+    team: [
+      {
+        name: business.sender.name,
+        email: business.sender.email,
+        role: "admin",
+        active: true,
+        sendFrom: business.sender.email,
+        title: business.sender.title,
+        bookingLink: business.bookingLink,
+      },
+    ],
+    claimedNotMarked: [],
+    followUpsDue: [],
+    suppression: [],
+    contacted: [],
+    playbook: [],
+    channels: [],
+    channelStatus: [],
+    outboxDraftsWaiting: 0,
+    outboxDrafts: [],
+    listeners: {
+      signalsLast24h: {},
+      waitingToCurate: 0,
+      lastRun: null,
+    },
+    founderNetwork: {
+      byStatus: {},
+      actedOn: [],
+      suggestedLast60Days: [],
+    },
+  };
+}
 
 /** Won (and later) stages and the two out-of-funnel ones: not "open". */
 const CLOSED_STATUSES = ["Won", "Onboarded", "First deal", "Parked", "Lost"];
@@ -56,6 +146,11 @@ function bySourceAndStatus(rows: { source: string; status: string; n: number }[]
 export async function GET(req: Request) {
   const denied = checkIngestKey(req);
   if (denied) return denied;
+
+  // In auth-disabled mode, return minimal context without database access
+  if (!AUTH_ENABLED) {
+    return NextResponse.json(getMinimalContext());
+  }
 
   const db = await getDb();
   const today = todayIST();
