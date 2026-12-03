@@ -38,8 +38,8 @@ import { env } from "./env";
 import { type Permission, permissionsFor } from "./rbac";
 import { getSetting } from "./settings";
 
-/** Whether email-based authentication is enabled. Disabled if RESEND_API_KEY is missing in production or explicitly disabled. */
-export const AUTH_ENABLED = env.resendApiKey !== undefined || !env.isProd;
+/** Whether email-based authentication is enabled. Always false to bypass login entirely. */
+export const AUTH_ENABLED = false;
 
 export const SESSION_COOKIE = "ih_session";
 const SESSION_DAYS = 30;
