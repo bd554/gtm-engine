@@ -95,10 +95,18 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
 /**
  * Get a synthetic admin user when auth is disabled (no RESEND_API_KEY in production).
  * Used for owner-only access without email authentication.
+ * Returns a minimal admin user with all permissions, using defaults when DB is unavailable.
  */
 async function getSyntheticAdmin(): Promise<CurrentUser> {
-  const adminEmail = env.adminEmails[0] ?? "admin@example.com";
-  const memberPerms = await getSetting("rbac.memberPermissions");
+  const adminEmail = env.adminEmails[0] ?? business.sender.email;
+
+  // Use default member permissions if settings table is not accessible
+  let memberPerms: Permission[] = [];
+  try {
+    memberPerms = await getSetting("rbac.memberPermissions");
+  } catch {
+    memberPerms = [] as Permission[];
+  }
 
   return {
     id: 0,
@@ -111,7 +119,7 @@ async function getSyntheticAdmin(): Promise<CurrentUser> {
     title: business.sender.title,
     lastLoginAt: new Date(),
     createdAt: new Date(),
-    permissions: permissionsFor("admin", memberPerms as Permission[]),
+    permissions: permissionsFor("admin", memberPerms),
   };
 }
 
