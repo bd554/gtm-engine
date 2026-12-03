@@ -4,6 +4,7 @@ import "server-only";
  * "claude", "system", "listener:snitchfeed") into a short display name.
  */
 import { getDb, schema } from "@/db";
+import { business } from "@/config/business";
 
 export type Teammate = {
   id: number;
@@ -24,21 +25,52 @@ export function firstOf(name: string | null | undefined, email: string): string 
   return local ? local.charAt(0).toUpperCase() + local.slice(1) : "Someone";
 }
 
-/** Active teammates, admins first, then by name. */
+/** Active teammates, admins first, then by name. Returns a synthetic teammate when no users exist (e.g., in auth-disabled mode). */
 export async function teammates(): Promise<Teammate[]> {
-  const db = await getDb();
-  const rows = await db
-    .select({ id: schema.users.id, email: schema.users.email, name: schema.users.name, role: schema.users.role, active: schema.users.active })
-    .from(schema.users);
-  const team = rows
-    .filter((r) => r.active)
-    .map((r) => ({ id: r.id, email: r.email.toLowerCase(), name: r.name, first: firstOf(r.name, r.email), label: "", role: r.role }))
-    .sort((a, b) => (a.role === b.role ? a.first.localeCompare(b.first) : a.role === "admin" ? -1 : 1));
-  for (const t of team) {
-    const twin = team.some((o) => o.id !== t.id && o.first.toLowerCase() === t.first.toLowerCase());
-    t.label = twin ? `${t.first} (${t.email.split("@")[1] ?? t.email})` : t.first;
+  try {
+    const db = await getDb();
+    const rows = await db
+      .select({ id: schema.users.id, email: schema.users.email, name: schema.users.name, role: schema.users.role, active: schema.users.active })
+      .from(schema.users);
+
+    // If no users exist, return a synthetic teammate based on business config
+    // This handles the auth-disabled mode where no users have been seeded
+    if (rows.length === 0) {
+      return [
+        {
+          id: 0,
+          email: business.sender.email.toLowerCase(),
+          name: business.sender.name,
+          first: firstOf(business.sender.name, business.sender.email),
+          label: firstOf(business.sender.name, business.sender.email),
+          role: "admin",
+        },
+      ];
+    }
+
+    const team = rows
+      .filter((r) => r.active)
+      .map((r) => ({ id: r.id, email: r.email.toLowerCase(), name: r.name, first: firstOf(r.name, r.email), label: "", role: r.role }))
+      .sort((a, b) => (a.role === b.role ? a.first.localeCompare(b.first) : a.role === "admin" ? -1 : 1));
+    for (const t of team) {
+      const twin = team.some((o) => o.id !== t.id && o.first.toLowerCase() === t.first.toLowerCase());
+      t.label = twin ? `${t.first} (${t.email.split("@")[1] ?? t.email})` : t.first;
+    }
+    return team;
+  } catch (error) {
+    // If database is unavailable or query fails, return a synthetic teammate
+    console.error("teammates() database error:", error);
+    return [
+      {
+        id: 0,
+        email: business.sender.email.toLowerCase(),
+        name: business.sender.name,
+        first: firstOf(business.sender.name, business.sender.email),
+        label: firstOf(business.sender.name, business.sender.email),
+        role: "admin",
+      },
+    ];
   }
-  return team;
 }
 
 export type Actor = { name: string; bot: boolean };
