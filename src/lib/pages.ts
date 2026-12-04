@@ -61,8 +61,14 @@ export function defaultPage(): SenderPage {
  * default sender, so their booking link (if set) becomes the default page's.
  */
 export async function senderPages(): Promise<SenderPage[]> {
-  const db = await getDb();
-  const users = await db.select().from(schema.users);
+  let users: { active: boolean; name: string; email: string; sendFrom: string; bookingUrl: string; title: string }[] = [];
+  try {
+    const db = await getDb();
+    users = await db.select().from(schema.users);
+  } catch (error) {
+    console.error("senderPages database error:", error);
+    return [defaultPage()];
+  }
   const base = defaultPage();
   const domain = base.address.split("@")[1] ?? "";
   const out: SenderPage[] = [base];
