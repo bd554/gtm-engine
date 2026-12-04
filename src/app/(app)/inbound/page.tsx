@@ -6,6 +6,7 @@ import { aiEnabled } from "@/lib/ai";
 import { aiBudget } from "@/lib/ai-budget";
 import { can, requirePermission } from "@/lib/auth";
 import { getAccounts, inboundDashboard, sortPlatforms } from "@/lib/content-metrics";
+import type { InboundDashboard } from "@/lib/content-metrics";
 import { fmtDate, parseYmd, todayIST } from "@/lib/dates";
 import { COMPANY_OWNER, ownerKeyFor } from "@/lib/owners";
 import { teammates, type Teammate } from "@/lib/people";
@@ -62,7 +63,28 @@ export default async function InboundPage({ searchParams }: PageProps<"/inbound"
   const platform = channel === ALL ? null : channel;
   const owners = whose === ALL ? null : [whose];
 
-  const [d, blocked] = await Promise.all([inboundDashboard(owners, today, 10, { platform }), canEdit ? claudeBlocked() : ""]);
+  // Initialize fallback values used in catch block
+  const emptyDashboard: InboundDashboard = {
+    weekStart: "",
+    platform: null,
+    thisWeek: { posts: 0, withNumbers: 0, impressions: null, engagement: { num: 0, den: 0 }, engagements: null, clicks: null, newFollowers: null },
+    lastWeek: { posts: 0, withNumbers: 0, impressions: null, engagement: { num: 0, den: 0 }, engagements: null, clicks: null, newFollowers: null },
+    bars: { weeks: [], values: [] },
+    trend: [],
+    followersByWeek: [],
+    platforms: [],
+    accounts: [],
+    followers: null,
+    best: [],
+    lastNumbersAt: null,
+  };
+  let d: InboundDashboard = emptyDashboard;
+  let blocked = "";
+  try {
+    [d, blocked] = await Promise.all([inboundDashboard(owners, today, 10, { platform }), canEdit ? claudeBlocked() : ""]);
+  } catch (error) {
+    console.error("InboundPage inboundDashboard error:", error);
+  }
 
   const inView = allAccounts.filter((a) => (!owners || owners.includes(a.owner)) && (!platform || a.platform === platform));
 

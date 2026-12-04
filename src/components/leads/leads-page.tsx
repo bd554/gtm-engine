@@ -186,7 +186,14 @@ export async function LeadsPage({ user, searchParams }: { user: CurrentUser; sea
   const tabRaw = one(searchParams.tab);
   const tab = tabRaw === "posts" ? "posts" : tabRaw === "rejected" ? "rejected" : tabRaw === "grow" ? "grow" : "leads";
   const canEdit = can(user, "leads.edit");
-  const counts = await loadLeadCounts(tab === "grow" ? "grow" : "leads");
+  // Initialize fallback counts
+  const emptyCounts = { active: 0, grow: 0, due: 0, postsWaiting: 0, rejectedWeek: 0 };
+  let counts = emptyCounts;
+  try {
+    counts = await loadLeadCounts(tab === "grow" ? "grow" : "leads");
+  } catch (error) {
+    console.error("LeadsPage loadLeadCounts error:", error);
+  }
   const view = one(searchParams.view) === "board" ? "board" : "list";
   // Keep the filters when switching between List and Board (minus the paging and the status, which the board ignores).
   const f = parseFilters(searchParams);

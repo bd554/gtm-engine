@@ -47,6 +47,14 @@ export type PostsMode = "posts" | "rejected";
 export type RejectedKind = "posts" | "parked";
 export type PostFilters = { mode: PostsMode; kind: RejectedKind; verdict: VerdictKey; source: string; q: string; page: number };
 
+export type PostsData = {
+  rows: { signal: Signal; lead: { id: number; side: string; name: string; company: string } | null }[];
+  total: number;
+  page: number;
+  pages: number;
+  verdictCounts: Record<VerdictKey, number>;
+};
+
 export function parsePostFilters(sp: SP, mode: PostsMode = "posts"): PostFilters {
   const v = one(sp.verdict);
   const source = one(sp.source);
@@ -71,7 +79,7 @@ function postsHref(f: PostFilters, over: Partial<PostFilters> = {}): string {
   return `/leads?${q.toString()}`;
 }
 
-async function loadPosts(f: PostFilters) {
+async function loadPosts(f: PostFilters): Promise<PostsData> {
   const db = await getDb();
   const S = schema.signals;
   const statuses = VERDICTS[f.verdict].statuses;
@@ -225,11 +233,23 @@ export async function PostsTab({ sp, canEdit, mode = "posts" }: { sp: SP; canEdi
   const f = parsePostFilters(sp, mode);
   const rejectedTab = mode === "rejected";
   const parkedView = rejectedTab && f.kind === "parked";
-  const [data, added, dup] = await Promise.all([
-    loadPosts(f),
-    one(sp.added) ? loadFlashLead(one(sp.added)) : Promise.resolve(null),
-    one(sp.dup) ? loadFlashLead(one(sp.dup)) : Promise.resolve(null),
-  ]);
+  // Initialize fallback data
+  let data: PostsData = { rows: [], total: 0, page: 1, pages: 1, verdictCounts: { waiting: 0, leads: 0, dropped: 0, all: 0 } };
+  try {
+    data = await loadPosts(f);
+  } catch (error) {
+    console.error("PostsTab loadPosts error:", error);
+  }
+  let added: Awaited<ReturnType<typeof loadFlashLead>> = null;
+  let dup: Awaited<ReturnType<typeof loadFlashLead>> = null;
+  try {
+    [added, dup] = await Promise.all([
+      one(sp.added) ? loadFlashLead(one(sp.added)) : Promise.resolve(null),
+      one(sp.dup) ? loadFlashLead(one(sp.dup)) : Promise.resolve(null),
+    ]);
+  } catch (error) {
+    console.error("PostsTab loadFlashLead error:", error);
+  }
 
   return (
     <>
