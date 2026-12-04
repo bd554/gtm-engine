@@ -11,7 +11,7 @@ import { CLIENT_FUNNEL, FREELANCER_FUNNEL, OUT_OF_FUNNEL, isWon } from "@/lib/vo
 import { recentActivity } from "@/lib/activity";
 import { weeklyReviewDone } from "@/lib/intake";
 import { COMPANY_OWNER, PLATFORM_SHORT, ownerKeyFor, ownerLabel } from "@/lib/owners";
-import { teammates } from "@/lib/people";
+import { teammates, type Teammate } from "@/lib/people";
 import { Avatar, Card, CardBody, CardHeader, Notice, PageHeader, Stat, StatGrid } from "@/components/ui";
 import { ActivityList } from "@/components/team/activity-list";
 import { AutoRefresh } from "@/components/brief/auto-refresh";
@@ -65,10 +65,11 @@ export default async function TodayPage() {
   let todaysPosts: Array<{ id: number; hook: string; at: Date | null; platform: string; owner: string }> = [];
   let activity: any[] = [];
   let reviewDone: boolean = true;
-  let team = await teammates();
+  let team: Teammate[] = [];
 
   try {
     const db = await getDb();
+    team = await teammates();
     const n = sql<number>`count(*)::int`;
     const zero = Promise.resolve([{ n: 0 }]);
     const myOwners = [ownerKeyFor(user), COMPANY_OWNER];

@@ -8,7 +8,8 @@ import { can, requirePermission } from "@/lib/auth";
 import { getAccounts, inboundDashboard, sortPlatforms } from "@/lib/content-metrics";
 import { fmtDate, parseYmd, todayIST } from "@/lib/dates";
 import { COMPANY_OWNER, ownerKeyFor } from "@/lib/owners";
-import { teammates } from "@/lib/people";
+import { teammates, type Teammate } from "@/lib/people";
+import type { SocialAccount } from "@/db/schema";
 import { PLATFORMS } from "@/lib/vocab";
 
 export const metadata = { title: "Inbound" };
@@ -36,7 +37,15 @@ export default async function InboundPage({ searchParams }: PageProps<"/inbound"
   const isSunday = parseYmd(today).getUTCDay() === 0;
 
   // The two switches: whose accounts, then which channel. Both live in the URL.
-  const [allAccounts, team] = await Promise.all([getAccounts(), teammates()]);
+  let allAccounts: SocialAccount[] = [];
+  let team: Teammate[] = [];
+  try {
+    const [accounts, teammatesResult] = await Promise.all([getAccounts(), teammates()]);
+    allAccounts = accounts;
+    team = teammatesResult;
+  } catch (error) {
+    console.error("InboundPage database error:", error);
+  }
   const teamKeys = team.map((t) => ownerKeyFor({ name: t.name, email: t.email }));
   const rank = (k: string) => (k === me ? -1 : teamKeys.includes(k) ? teamKeys.indexOf(k) : 1000);
   const people = [...new Set(allAccounts.map((a) => a.owner))]
