@@ -2,8 +2,14 @@ import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
 import { History, Trash2 } from "lucide-react";
 import { getDb, schema } from "@/db";
 import { can, requirePermission } from "@/lib/auth";
-import { aiBudget, budgetMessage } from "@/lib/ai-budget";
-import { COUNTS_TOWARD, creditPlan, planMonth } from "@/lib/credit-plan";
+import { aiBudget, budgetMessage, type AiBudget } from "@/lib/ai-budget";
+import { COUNTS_TOWARD, creditPlan, planMonth, type CreditPlan } from "@/lib/credit-plan";
+
+/** CreditPlan with the period info for the card display */
+type CreditPlanWithPeriod = CreditPlan & {
+  start: string;
+  next: string;
+};
 import { daysBetween, fmtDate, fmtDateTime, todayIST, weekStart } from "@/lib/dates";
 import { fmtNum, truncate } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
@@ -114,33 +120,67 @@ export default async function ToolsPage() {
   const user = await requirePermission("tools.view");
   const canDelete = can(user, "playbook.edit");
   const canSettings = can(user, "settings.manage");
-  const db = await getDb();
   const today = todayIST();
-  const s = await getSettings(["tools.planRenewDay", "tools.limits", "tools.crustdataWeekly", "tools.dailyCaps"]);
-  const { start, next } = planMonth(today, s["tools.planRenewDay"]);
-  const week = weekStart(today);
-  const monthStart = `${today.slice(0, 7)}-01`;
-  const sum = sql<number>`coalesce(sum(${schema.toolUsage.used}), 0)`.mapWith(Number);
-  const tu = schema.toolUsage;
-  const crust = eq(tu.tool, "crustdata");
 
-  const [ai, cp, planUsed, todayUsed, [crustWeek], [crustMonth], [lastBalance], recent, runs, people] = await Promise.all([
-    aiBudget(),
-    creditPlan(today),
-    db.select({ tool: tu.tool, used: sum }).from(tu).where(gte(tu.date, start)).groupBy(tu.tool),
-    db.select({ tool: tu.tool, used: sum }).from(tu).where(eq(tu.date, today)).groupBy(tu.tool),
-    db.select({ used: sum }).from(tu).where(and(crust, gte(tu.date, week))),
-    db.select({ used: sum }).from(tu).where(and(crust, gte(tu.date, monthStart))),
-    db
-      .select({ balance: tu.balanceAfter, date: tu.date })
-      .from(tu)
-      .where(and(crust, isNotNull(tu.balanceAfter)))
-      .orderBy(desc(tu.date), desc(tu.createdAt))
-      .limit(1),
-    db.select().from(tu).orderBy(desc(tu.date), desc(tu.createdAt)).limit(30),
-    db.select().from(schema.jobRuns).orderBy(desc(schema.jobRuns.startedAt)).limit(20),
-    db.select({ email: schema.users.email, name: schema.users.name }).from(schema.users),
-  ]);
+  let ai: Required<AiBudget> = { spentTodayUsd: 0, spentUsd: 0, budgetUsd: 0, dailyBudgetUsd: 0, dailyLimitUsd: 0, over: false, limit: null, leftUsd: null, nearer: null };
+  let cp: CreditPlanWithPeriod = { date: today, tolerancePct: 0, tools: {}, snitchfeed: null, snitchfeedChangesAllowed: false, start: today, next: today };
+  let planUsed: { tool: string; used: number }[] = [];
+  let todayUsed: { tool: string; used: number }[] = [];
+  let crustWeek: { used: number } = { used: 0 };
+  let crustMonth: { used: number } = { used: 0 };
+  let lastBalance: { balance: number | null; date: string } | null = null;
+  let recent: (typeof schema.toolUsage.$inferSelect)[] = [];
+  let runs: (typeof schema.jobRuns.$inferSelect)[] = [];
+  let people: { email: string; name: string }[] = [];
+  let s: { "tools.planRenewDay": number | null; "tools.limits": Record<string, number | null>; "tools.crustdataWeekly": number | null; "tools.dailyCaps": Record<string, number | null> } = { "tools.planRenewDay": null, "tools.limits": {}, "tools.crustdataWeekly": null, "tools.dailyCaps": {} };
+
+  // start/next will be computed from planRenewDay, initialized here for the fallback case
+  let planRenewDay = 0;
+  let planRenewResult: { start: string; next: string } = { start: today, next: today };
+
+  try {
+    const db = await getDb();
+    s = await getSettings(["tools.planRenewDay", "tools.limits", "tools.crustdataWeekly", "tools.dailyCaps"]);
+    planRenewDay = s["tools.planRenewDay"] ?? 0;
+    planRenewResult = planMonth(today, planRenewDay);
+    const planRenewStart = planRenewResult.start;
+    const planRenewNext = planRenewResult.next;
+    const week = weekStart(today);
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const sum = sql<number>`coalesce(sum(${schema.toolUsage.used}), 0)`.mapWith(Number);
+    const tu = schema.toolUsage;
+    const crust = eq(tu.tool, "crustdata");
+
+    const results = await Promise.all([
+      aiBudget(),
+      creditPlan(today),
+      db.select({ tool: tu.tool, used: sum }).from(tu).where(gte(tu.date, planRenewStart)).groupBy(tu.tool),
+      db.select({ tool: tu.tool, used: sum }).from(tu).where(eq(tu.date, today)).groupBy(tu.tool),
+      db.select({ used: sum }).from(tu).where(and(crust, gte(tu.date, week))),
+      db.select({ used: sum }).from(tu).where(and(crust, gte(tu.date, monthStart))),
+      db
+        .select({ balance: tu.balanceAfter, date: tu.date })
+        .from(tu)
+        .where(and(crust, isNotNull(tu.balanceAfter)))
+        .orderBy(desc(tu.date), desc(tu.createdAt))
+        .limit(1),
+      db.select().from(tu).orderBy(desc(tu.date), desc(tu.createdAt)).limit(30),
+      db.select().from(schema.jobRuns).orderBy(desc(schema.jobRuns.startedAt)).limit(20),
+      db.select({ email: schema.users.email, name: schema.users.name }).from(schema.users),
+    ]);
+    ai = results[0];
+    cp = { ...results[1], start: planRenewStart, next: planRenewNext };
+    planUsed = results[2];
+    todayUsed = results[3];
+    crustWeek = { used: (results[4] as { used: number }[]).reduce((n, r) => n + r.used, 0) };
+    crustMonth = { used: (results[5] as { used: number }[]).reduce((n, r) => n + r.used, 0) };
+    lastBalance = results[6][0] ?? null;
+    recent = results[7];
+    runs = results[8];
+    people = results[9];
+  } catch (error) {
+    console.error("ToolsPage database error:", error);
+  }
   const names = new Map(people.map((p) => [p.email, p.name]));
   const nameOf = (email: string) => names.get(email) || email.split("@")[0];
 
@@ -150,9 +190,9 @@ export default async function ToolsPage() {
     const used = planUsed.filter((r) => (COUNTS_TOWARD[r.tool] ?? r.tool) === t.key).reduce((n, r) => n + r.used, 0);
     const limit = limits[t.key];
     const p = cp.tools[t.key];
-    return { ...t, used, limit, left: limit - used, target: p?.target ?? null, stopAt: p?.stopAt ?? null };
+    return { ...t, used, limit, left: typeof limit === "number" ? limit - used : undefined, target: p?.target ?? null, stopAt: p?.stopAt ?? null };
   });
-  const daysLeft = daysBetween(today, next);
+  const daysLeft = daysBetween(today, planRenewResult.next);
   const crustWeekly = s["tools.crustdataWeekly"];
   const crustPlan = cp.tools.crustdata;
   const tol = cp.tolerancePct;
@@ -224,7 +264,7 @@ export default async function ToolsPage() {
         <Card className="overflow-hidden self-start">
           <CardHeader
             title="Free plans this month"
-            description={`Started ${fmtDate(start)}, renews ${fmtDate(next)} (in ${daysLeft} ${daysLeft === 1 ? "day" : "days"}). Today's target keeps the month on plan; the credit guard blocks a paid call past the target + ${fmtNum(tol)}%.`}
+            description={`Started ${fmtDate(planRenewResult.start)}, renews ${fmtDate(planRenewResult.next)} (in ${daysLeft} ${daysLeft === 1 ? "day" : "days"}). Today's target keeps the month on plan; the credit guard blocks a paid call past the target + ${fmtNum(tol)}%.`}
           />
           {planTools.length ? (
             <Table>
@@ -246,8 +286,8 @@ export default async function ToolsPage() {
                       </p>
                       <Meter used={t.used} limit={t.limit} className="mt-1.5" />
                     </TD>
-                    <TD className={t.left <= 0 ? "text-right font-semibold tabular-nums text-bad" : "text-right tabular-nums text-ink"}>
-                      {t.left <= 0 ? "None" : fmtAmount(t.left, t.unit)}
+                    <TD className={t.left !== undefined && t.left <= 0 ? "text-right font-semibold tabular-nums text-bad" : "text-right tabular-nums text-ink"}>
+                      {t.left === undefined ? "–" : t.left <= 0 ? "None" : fmtAmount(t.left, t.unit)}
                     </TD>
                     <TD className="text-right whitespace-nowrap tabular-nums text-ink-2">
                       {fmtAmount(usedToday(t.key), t.unit)}

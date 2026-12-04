@@ -177,34 +177,49 @@ function channelCond(channel: string): SQL {
 }
 
 async function count(where: SQL | undefined): Promise<number> {
-  const db = await getDb();
-  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(L).where(where);
-  return n;
+  try {
+    const db = await getDb();
+    const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(L).where(where);
+    return n;
+  } catch (error) {
+    console.error("count() database error:", error);
+    return 0;
+  }
 }
 
 /** The Rejected tab's count: posts rejected and leads parked in the last 7 days. */
 async function countRejectedWeek(): Promise<number> {
-  const db = await getDb();
-  const [[{ n }], [{ p }]] = await Promise.all([
-    db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(schema.signals)
-      .where(and(eq(schema.signals.status, "rejected"), sql`coalesce(${schema.signals.processedAt}, ${schema.signals.createdAt}) >= now() - interval '7 days'`)),
-    db
-      .select({ p: sql<number>`count(*)::int` })
-      .from(L)
-      .where(and(isClient, eq(L.status, "Parked"), eq(L.archived, false), ne(L.track, GROW_TRACK), sql`${L.createdAt} >= now() - interval '7 days'`)),
-  ]);
-  return n + p;
+  try {
+    const db = await getDb();
+    const [[{ n }], [{ p }]] = await Promise.all([
+      db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(schema.signals)
+        .where(and(eq(schema.signals.status, "rejected"), sql`coalesce(${schema.signals.processedAt}, ${schema.signals.createdAt}) >= now() - interval '7 days'`)),
+      db
+        .select({ p: sql<number>`count(*)::int` })
+        .from(L)
+        .where(and(isClient, eq(L.status, "Parked"), eq(L.archived, false), ne(L.track, GROW_TRACK), sql`${L.createdAt} >= now() - interval '7 days'`)),
+    ]);
+    return n + p;
+  } catch (error) {
+    console.error("countRejectedWeek() database error:", error);
+    return 0;
+  }
 }
 
 async function countPostsWaiting(): Promise<number> {
-  const db = await getDb();
-  const [{ n }] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(schema.signals)
-    .where(inArray(schema.signals.status, ["new", "error"]));
-  return n;
+  try {
+    const db = await getDb();
+    const [{ n }] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(schema.signals)
+      .where(inArray(schema.signals.status, ["new", "error"]));
+    return n;
+  } catch (error) {
+    console.error("countPostsWaiting() database error:", error);
+    return 0;
+  }
 }
 
 /** Numbers for the tab and the Show dropdown. */
@@ -222,48 +237,63 @@ export async function loadLeadCounts(track: "leads" | "grow" = "leads"): Promise
 }
 
 export async function loadLeadList(f: LeadFilters, meId: number | null = null): Promise<{ rows: Lead[]; total: number; page: number; pages: number; today: string }> {
-  const db = await getDb();
   const today = todayIST();
   // Best first: the 0-6 score (tier order), then Fit + Intent points inside it.
   const order = f.sort === "score" ? [desc(L.score), desc(sql`${L.fitPoints} + ${L.intentPoints}`), desc(L.createdAt), desc(L.id)] : [desc(L.createdAt), desc(L.id)];
 
-  if (f.view === "board") {
+  try {
+    const db = await getDb();
+    if (f.view === "board") {
+      const where = whereFor(f, today, meId);
+      const [rows, total] = await Promise.all([db.select().from(L).where(where).orderBy(...order).limit(BOARD_LIMIT), count(where)]);
+      return { rows, total, page: 1, pages: 1, today };
+    }
     const where = whereFor(f, today, meId);
-    const [rows, total] = await Promise.all([db.select().from(L).where(where).orderBy(...order).limit(BOARD_LIMIT), count(where)]);
-    return { rows, total, page: 1, pages: 1, today };
+    const total = await count(where);
+    const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    const page = Math.min(f.page, pages);
+    const rows = await db
+      .select()
+      .from(L)
+      .where(where)
+      .orderBy(...order)
+      .limit(PAGE_SIZE)
+      .offset((page - 1) * PAGE_SIZE);
+    return { rows, total, page, pages, today };
+  } catch (error) {
+    console.error("loadLeadList() database error:", error);
+    return { rows: [], total: 0, page: 1, pages: 1, today };
   }
-  const where = whereFor(f, today, meId);
-  const total = await count(where);
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const page = Math.min(f.page, pages);
-  const rows = await db
-    .select()
-    .from(L)
-    .where(where)
-    .orderBy(...order)
-    .limit(PAGE_SIZE)
-    .offset((page - 1) * PAGE_SIZE);
-  return { rows, total, page, pages, today };
 }
 
 /** Sources that appear on client leads (for the filter). */
 export async function loadLeadSources(): Promise<string[]> {
-  const db = await getDb();
-  const rows = await db
-    .selectDistinct({ source: L.source })
-    .from(L)
-    .where(and(isClient, ne(L.source, "")))
-    .orderBy(asc(L.source));
-  return rows.map((r) => r.source);
+  try {
+    const db = await getDb();
+    const rows = await db
+      .selectDistinct({ source: L.source })
+      .from(L)
+      .where(and(isClient, ne(L.source, "")))
+      .orderBy(asc(L.source));
+    return rows.map((r) => r.source);
+  } catch (error) {
+    console.error("loadLeadSources() database error:", error);
+    return [];
+  }
 }
 
 /** Channel names for the Source dropdown in Edit details: client channels first, then the rest. */
 export async function loadSourceOptions(): Promise<string[]> {
-  const db = await getDb();
-  const rows = await db
-    .select({ name: schema.channels.name, side: schema.channels.side })
-    .from(schema.channels)
-    .orderBy(asc(schema.channels.sortOrder), asc(schema.channels.name));
-  const mine = (s: string) => s === "Both" || s === SIDE_LABEL.client;
-  return [...rows.filter((r) => mine(r.side)), ...rows.filter((r) => !mine(r.side))].map((r) => r.name);
+  try {
+    const db = await getDb();
+    const rows = await db
+      .select({ name: schema.channels.name, side: schema.channels.side })
+      .from(schema.channels)
+      .orderBy(asc(schema.channels.sortOrder), asc(schema.channels.name));
+    const mine = (s: string) => s === "Both" || s === SIDE_LABEL.client;
+    return [...rows.filter((r) => mine(r.side)), ...rows.filter((r) => !mine(r.side))].map((r) => r.name);
+  } catch (error) {
+    console.error("loadSourceOptions() database error:", error);
+    return [];
+  }
 }

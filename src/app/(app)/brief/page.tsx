@@ -45,16 +45,25 @@ export default async function BriefCalendar({ searchParams }: PageProps<"/brief"
   const days = Array.from({ length: daysBetween(gridStart, gridEnd) + 1 }, (_, i) => addDays(gridStart, i));
   const weeks = days.length / 7;
 
-  const db = await getDb();
-  const b = schema.briefs;
-  const [rows, [{ firstEver }]] = await Promise.all([
-    db
-      .select({ date: b.date, content: b.content, summary: b.summary })
-      .from(b)
-      .where(and(gte(b.date, gridStart), lte(b.date, gridEnd)))
-      .orderBy(asc(b.date)),
-    db.select({ firstEver: sql<string | null>`min(${b.date})` }).from(b),
-  ]);
+  let rows: { date: string; content: unknown; summary: string }[] = [];
+  let firstEver: string | null = null;
+
+  try {
+    const db = await getDb();
+    const b = schema.briefs;
+    const results = await Promise.all([
+      db
+        .select({ date: b.date, content: b.content, summary: b.summary })
+        .from(b)
+        .where(and(gte(b.date, gridStart), lte(b.date, gridEnd)))
+        .orderBy(asc(b.date)),
+      db.select({ firstEver: sql<string | null>`min(${b.date})` }).from(b),
+    ]);
+    rows = results[0];
+    firstEver = results[1][0]?.firstEver ?? null;
+  } catch (error) {
+    console.error("BriefCalendarPage database error:", error);
+  }
 
   const byDate = new Map<string, DayBrief>();
   for (const r of rows) {
@@ -68,8 +77,8 @@ export default async function BriefCalendar({ searchParams }: PageProps<"/brief"
   }
   const inMonth = rows.filter((r) => r.date >= first && r.date <= last).length;
   const inMonthList = [...byDate].filter(([date]) => date >= first && date <= last).reverse();
-  const late = istHour() >= 10;
   const monthName = monthFmt.format(parseYmd(first));
+  const late = istHour() >= 10;
 
   return (
     <div>
@@ -151,6 +160,11 @@ export default async function BriefCalendar({ searchParams }: PageProps<"/brief"
   );
 }
 
+/** The hour of day in the team's time zone (0-23). */
+function istHour(): number {
+  return Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+}
+
 /** "2 leads", "2 people", "1 video" for whatever the brief brought. */
 function countWords(brief: DayBrief): string[] {
   return [
@@ -158,11 +172,6 @@ function countWords(brief: DayBrief): string[] {
     brief.people ? `${brief.people} ${brief.people === 1 ? "person" : "people"}` : "",
     brief.videos ? `${brief.videos} ${brief.videos === 1 ? "video" : "videos"}` : "",
   ].filter(Boolean);
-}
-
-/** The hour of day in the team's time zone (0-23). */
-function istHour(): number {
-  return Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(new Date()));
 }
 
 function DayCell({

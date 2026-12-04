@@ -53,11 +53,20 @@ export default async function ReachOutPage({ searchParams }: PageProps<"/reach-o
       ? { tone: "warn" as const, text: `That was ${param(sp.account) || "another Google account"}. Connect the Gmail you send from (your work address): pick it on Google's page.` }
       : (GMAIL_NOTICES[gmailResult] ?? NOTICES[param(sp.notice)]);
 
-  const db = await getDb();
-  const [[{ drafts }], dms] = await Promise.all([
-    db.select({ drafts: sql<number>`count(*)::int` }).from(schema.outbox).where(eq(schema.outbox.status, "Drafted")),
-    canSeeLeads ? dmsWaitingCount() : Promise.resolve(0),
-  ]);
+  let drafts = 0;
+  let dms = 0;
+
+  try {
+    const db = await getDb();
+    const results = await Promise.all([
+      db.select({ drafts: sql<number>`count(*)::int` }).from(schema.outbox).where(eq(schema.outbox.status, "Drafted")),
+      canSeeLeads ? dmsWaitingCount() : Promise.resolve(0),
+    ]);
+    drafts = results[0][0]?.drafts ?? 0;
+    dms = results[1];
+  } catch (error) {
+    console.error("ReachOutPage database error:", error);
+  }
 
   const items = [
     { key: "email", label: "Email", href: "/reach-out", count: drafts },

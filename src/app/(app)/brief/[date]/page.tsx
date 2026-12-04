@@ -35,14 +35,25 @@ export default async function BriefDay({ params }: PageProps<"/brief/[date]">) {
   await requirePermission("brief.view");
   const { date } = await params;
   if (!isYmd(date)) notFound();
-
-  const db = await getDb();
   const today = todayIST();
-  const [row, [prev], [next]] = await Promise.all([
-    db.query.briefs.findFirst({ where: eq(schema.briefs.date, date) }),
-    db.select({ date: schema.briefs.date }).from(schema.briefs).where(lt(schema.briefs.date, date)).orderBy(desc(schema.briefs.date)).limit(1),
-    db.select({ date: schema.briefs.date }).from(schema.briefs).where(gt(schema.briefs.date, date)).orderBy(asc(schema.briefs.date)).limit(1),
-  ]);
+
+  let row: typeof schema.briefs.$inferSelect | undefined;
+  let prev: { date: string } | undefined;
+  let next: { date: string } | undefined;
+
+  try {
+    const db = await getDb();
+    const results = await Promise.all([
+      db.query.briefs.findFirst({ where: eq(schema.briefs.date, date) }),
+      db.select({ date: schema.briefs.date }).from(schema.briefs).where(lt(schema.briefs.date, date)).orderBy(desc(schema.briefs.date)).limit(1),
+      db.select({ date: schema.briefs.date }).from(schema.briefs).where(gt(schema.briefs.date, date)).orderBy(asc(schema.briefs.date)).limit(1),
+    ]);
+    row = results[0];
+    prev = results[1][0];
+    next = results[2][0];
+  } catch (error) {
+    console.error("BriefDayPage database error:", error);
+  }
 
   const year = date.slice(0, 4) !== today.slice(0, 4) ? ` ${date.slice(0, 4)}` : "";
   const nav = (
@@ -64,7 +75,8 @@ export default async function BriefDay({ params }: PageProps<"/brief/[date]">) {
   );
 
   // Today, before 10 am, a missing half is still on its way (as on Today); after that it isn't coming.
-  const stillDue = date === today && istHour() < 10;
+  const istHourValue = istHour();
+  const stillDue = date === today && istHourValue < 10;
 
   if (!row) {
     const sunday = parseYmd(date).getUTCDay() === 0;

@@ -1,4 +1,4 @@
-import { actorOf, teammates } from "@/lib/people";
+import { actorOf, teammates, type Teammate } from "@/lib/people";
 import Link from "next/link";
 import { asc, sql } from "drizzle-orm";
 import { ArrowRight, Magnet, Plus, Send } from "lucide-react";
@@ -58,24 +58,38 @@ export default async function ChannelsPage({ searchParams }: PageProps<"/channel
 
   const today = todayIST();
   const monthStart = `${today.slice(0, 8)}01`;
-  const db = await getDb();
-  const team = await teammates();
-  const tu = schema.toolUsage;
-  const [channels, facts, usage, caps] = await Promise.all([
-    db.select().from(schema.channels).orderBy(asc(schema.channels.sortOrder), asc(schema.channels.name)),
-    leadFacts({ side: "client" }),
-    // Email finders are counted by credits used (tool_usage), not by leads.
-    db
-      .select({
-        tool: tu.tool,
-        month: sql<number>`coalesce(sum(${tu.used}) filter (where ${tu.date} >= ${monthStart}::date), 0)`.mapWith(Number),
-        today: sql<number>`coalesce(sum(${tu.used}) filter (where ${tu.date} = ${today}::date), 0)`.mapWith(Number),
-        last: sql<string | null>`max(${tu.date})::text`,
-      })
-      .from(tu)
-      .groupBy(tu.tool),
-    getSetting("tools.dailyCaps"),
-  ]);
+  let channels: typeof schema.channels.$inferSelect[] = [];
+  let facts: Awaited<ReturnType<typeof leadFacts>> = [];
+  let usage: { tool: string; month: number; today: number; last: string | null }[] = [];
+  let caps: Record<string, number> = {};
+  let team: Teammate[] = [];
+
+  try {
+    const db = await getDb();
+    team = await teammates();
+    const tu = schema.toolUsage;
+    const results = await Promise.all([
+      db.select().from(schema.channels).orderBy(asc(schema.channels.sortOrder), asc(schema.channels.name)),
+      leadFacts({ side: "client" }),
+      // Email finders are counted by credits used (tool_usage), not by leads.
+      db
+        .select({
+          tool: tu.tool,
+          month: sql<number>`coalesce(sum(${tu.used}) filter (where ${tu.date} >= ${monthStart}::date), 0)`.mapWith(Number),
+          today: sql<number>`coalesce(sum(${tu.used}) filter (where ${tu.date} = ${today}::date), 0)`.mapWith(Number),
+          last: sql<string | null>`max(${tu.date})::text`,
+        })
+        .from(tu)
+        .groupBy(tu.tool),
+      getSetting("tools.dailyCaps"),
+    ]);
+    channels = results[0];
+    facts = results[1];
+    usage = results[2];
+    caps = results[3] ?? {};
+  } catch (error) {
+    console.error("ChannelsPage database error:", error);
+  }
 
   const perf = new Map<string, Perf>();
   for (const f of facts) {

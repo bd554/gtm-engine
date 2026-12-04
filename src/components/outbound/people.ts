@@ -10,9 +10,14 @@ export type Names = Map<string, string>;
 
 /** Every user's first name, by lower-case email. */
 export async function userNames(): Promise<Names> {
-  const db = await getDb();
-  const rows = await db.select({ email: schema.users.email, name: schema.users.name }).from(schema.users);
-  return new Map(rows.map((r) => [r.email.toLowerCase(), firstOf(r.name, r.email)]));
+  try {
+    const db = await getDb();
+    const rows = await db.select({ email: schema.users.email, name: schema.users.name }).from(schema.users);
+    return new Map(rows.map((r) => [r.email.toLowerCase(), firstOf(r.name, r.email)]));
+  } catch (error) {
+    console.error("userNames() database error:", error);
+    return new Map();
+  }
 }
 
 function firstOf(name: string, email: string): string {

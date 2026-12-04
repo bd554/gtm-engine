@@ -21,29 +21,39 @@ import { engagementParts } from "@/components/content/fields";
 /* ------------------------------------------------------------------ */
 
 export async function getAccounts(opts: { activeOnly?: boolean } = {}): Promise<SocialAccount[]> {
-  const db = await getDb();
-  return db
-    .select()
-    .from(schema.socialAccounts)
-    .where(opts.activeOnly ? eq(schema.socialAccounts.active, true) : undefined)
-    .orderBy(asc(schema.socialAccounts.sortOrder), asc(schema.socialAccounts.id));
+  try {
+    const db = await getDb();
+    return db
+      .select()
+      .from(schema.socialAccounts)
+      .where(opts.activeOnly ? eq(schema.socialAccounts.active, true) : undefined)
+      .orderBy(asc(schema.socialAccounts.sortOrder), asc(schema.socialAccounts.id));
+  } catch (error) {
+    console.error("getAccounts() database error:", error);
+    return [];
+  }
 }
 
 /** Each account's latest follower count from the weekly numbers, with the week it is from. */
 export async function latestFollowers(): Promise<Map<number, { followers: number; week: string }>> {
-  const db = await getDb();
-  const rows = await db
-    .selectDistinctOn([schema.accountSnapshots.accountId], {
-      accountId: schema.accountSnapshots.accountId,
-      followers: schema.accountSnapshots.followers,
-      week: schema.accountSnapshots.weekStarting,
-    })
-    .from(schema.accountSnapshots)
-    .where(isNotNull(schema.accountSnapshots.followers))
-    .orderBy(schema.accountSnapshots.accountId, desc(schema.accountSnapshots.weekStarting), desc(schema.accountSnapshots.id));
-  const map = new Map<number, { followers: number; week: string }>();
-  for (const r of rows) if (typeof r.followers === "number") map.set(r.accountId, { followers: r.followers, week: r.week });
-  return map;
+  try {
+    const db = await getDb();
+    const rows = await db
+      .selectDistinctOn([schema.accountSnapshots.accountId], {
+        accountId: schema.accountSnapshots.accountId,
+        followers: schema.accountSnapshots.followers,
+        week: schema.accountSnapshots.weekStarting,
+      })
+      .from(schema.accountSnapshots)
+      .where(isNotNull(schema.accountSnapshots.followers))
+      .orderBy(schema.accountSnapshots.accountId, desc(schema.accountSnapshots.weekStarting), desc(schema.accountSnapshots.id));
+    const map = new Map<number, { followers: number; week: string }>();
+    for (const r of rows) if (typeof r.followers === "number") map.set(r.accountId, { followers: r.followers, week: r.week });
+    return map;
+  } catch (error) {
+    console.error("latestFollowers() database error:", error);
+    return new Map();
+  }
 }
 
 /**
@@ -95,74 +105,94 @@ export function postMoment(p: Pick<Post, "status" | "postedAt" | "scheduledFor">
 
 /** The newest numbers snapshot for each post. */
 export async function latestMetricsFor(postIds: number[]): Promise<Map<number, PostMetric>> {
-  const map = new Map<number, PostMetric>();
-  const ids = [...new Set(postIds)];
-  if (!ids.length) return map;
-  const db = await getDb();
-  const rows = await db
-    .selectDistinctOn([schema.postMetrics.postId])
-    .from(schema.postMetrics)
-    .where(inArray(schema.postMetrics.postId, ids))
-    .orderBy(schema.postMetrics.postId, desc(schema.postMetrics.takenAt), desc(schema.postMetrics.id));
-  for (const r of rows) map.set(r.postId, r);
-  return map;
+  try {
+    const map = new Map<number, PostMetric>();
+    const ids = [...new Set(postIds)];
+    if (!ids.length) return map;
+    const db = await getDb();
+    const rows = await db
+      .selectDistinctOn([schema.postMetrics.postId])
+      .from(schema.postMetrics)
+      .where(inArray(schema.postMetrics.postId, ids))
+      .orderBy(schema.postMetrics.postId, desc(schema.postMetrics.takenAt), desc(schema.postMetrics.id));
+    for (const r of rows) map.set(r.postId, r);
+    return map;
+  } catch (error) {
+    console.error("latestMetricsFor() database error:", error);
+    return new Map();
+  }
 }
 
 export type PostRow = { post: Post; account: SocialAccount | null; metric: PostMetric | null };
 
 /** Planned and posted posts between two instants (the calendar grid), with their latest numbers. */
 export async function calendarPosts(from: Date, to: Date): Promise<PostRow[]> {
-  const db = await getDb();
-  const rows = await db
-    .select({ post: schema.posts, account: schema.socialAccounts })
-    .from(schema.posts)
-    .leftJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
-    .where(
-      or(
-        and(gte(schema.posts.scheduledFor, from), lt(schema.posts.scheduledFor, to)),
-        and(gte(schema.posts.postedAt, from), lt(schema.posts.postedAt, to)),
-      ),
-    )
-    .orderBy(asc(schema.posts.id));
-  const inRange = rows.filter((r) => {
-    if (postState(r.post) === "idea") return false;
-    const m = postMoment(r.post);
-    return m !== null && m >= from && m < to;
-  });
-  const metrics = await latestMetricsFor(inRange.filter((r) => r.post.status === "Posted").map((r) => r.post.id));
-  return inRange
-    .map((r) => ({ ...r, metric: metrics.get(r.post.id) ?? null }))
-    .sort((a, b) => (postMoment(a.post)?.getTime() ?? 0) - (postMoment(b.post)?.getTime() ?? 0) || a.post.id - b.post.id);
+  try {
+    const db = await getDb();
+    const rows = await db
+      .select({ post: schema.posts, account: schema.socialAccounts })
+      .from(schema.posts)
+      .leftJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
+      .where(
+        or(
+          and(gte(schema.posts.scheduledFor, from), lt(schema.posts.scheduledFor, to)),
+          and(gte(schema.posts.postedAt, from), lt(schema.posts.postedAt, to)),
+        ),
+      )
+      .orderBy(asc(schema.posts.id));
+    const inRange = rows.filter((r) => {
+      if (postState(r.post) === "idea") return false;
+      const m = postMoment(r.post);
+      return m !== null && m >= from && m < to;
+    });
+    const metrics = await latestMetricsFor(inRange.filter((r) => r.post.status === "Posted").map((r) => r.post.id));
+    return inRange
+      .map((r) => ({ ...r, metric: metrics.get(r.post.id) ?? null }))
+      .sort((a, b) => (postMoment(a.post)?.getTime() ?? 0) - (postMoment(b.post)?.getTime() ?? 0) || a.post.id - b.post.id);
+  } catch (error) {
+    console.error("calendarPosts() database error:", error);
+    return [];
+  }
 }
 
 export type IdeaRow = { post: Post; account: SocialAccount | null };
 
 /** The ideas notepad: posts that aren't posted and have no date yet, newest first. */
 export async function listIdeas(limit = 300): Promise<IdeaRow[]> {
-  const db = await getDb();
-  return db
-    .select({ post: schema.posts, account: schema.socialAccounts })
-    .from(schema.posts)
-    .leftJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
-    .where(and(ne(schema.posts.status, "Posted"), isNull(schema.posts.scheduledFor)))
-    .orderBy(desc(schema.posts.createdAt), desc(schema.posts.id))
-    .limit(limit);
+  try {
+    const db = await getDb();
+    return db
+      .select({ post: schema.posts, account: schema.socialAccounts })
+      .from(schema.posts)
+      .leftJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
+      .where(and(ne(schema.posts.status, "Posted"), isNull(schema.posts.scheduledFor)))
+      .orderBy(desc(schema.posts.createdAt), desc(schema.posts.id))
+      .limit(limit);
+  } catch (error) {
+    console.error("listIdeas() database error:", error);
+    return [];
+  }
 }
 
 export type TeamNames = { byId: Map<number, string>; byEmail: Map<string, string> };
 
 /** Everyone's first name, by user id and by email, to say who planned a post or wrote an idea. */
 export async function teamNames(): Promise<TeamNames> {
-  const db = await getDb();
-  const rows = await db.select({ id: schema.users.id, email: schema.users.email, name: schema.users.name }).from(schema.users);
-  const byId = new Map<number, string>();
-  const byEmail = new Map<string, string>();
-  for (const u of rows) {
-    const n = firstName(u.name, u.email);
-    byId.set(u.id, n);
-    byEmail.set(u.email.toLowerCase(), n);
+  try {
+    const db = await getDb();
+    const rows = await db.select({ id: schema.users.id, email: schema.users.email, name: schema.users.name }).from(schema.users);
+    const byId = new Map<number, string>();
+    const byEmail = new Map<string, string>();
+    for (const u of rows) {
+      const n = firstName(u.name, u.email);
+      byId.set(u.id, n);
+      byEmail.set(u.email.toLowerCase(), n);
+    }
+    return { byId, byEmail };
+  } catch (error) {
+    console.error("teamNames() database error:", error);
+    return { byId: new Map(), byEmail: new Map() };
   }
-  return { byId, byEmail };
 }
 
 /**
@@ -187,22 +217,27 @@ type Published = { post: Post; account: SocialAccount; metric: PostMetric | null
  * = the whole team; `platform` null = every platform.
  */
 async function publishedSince(fromYmd: string, owners: string[] | null, platform: string | null = null): Promise<Published[]> {
-  const db = await getDb();
-  const rows = await db
-    .select({ post: schema.posts, account: schema.socialAccounts })
-    .from(schema.posts)
-    .innerJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
-    .where(
-      and(
-        eq(schema.posts.status, "Posted"),
-        gte(schema.posts.postedAt, istDayStart(fromYmd)),
-        owners ? inArray(schema.socialAccounts.owner, owners) : undefined,
-        platform ? eq(schema.socialAccounts.platform, platform) : undefined,
-      ),
-    )
-    .orderBy(desc(schema.posts.postedAt));
-  const metrics = await latestMetricsFor(rows.map((r) => r.post.id));
-  return rows.map((r) => ({ ...r, metric: metrics.get(r.post.id) ?? null }));
+  try {
+    const db = await getDb();
+    const rows = await db
+      .select({ post: schema.posts, account: schema.socialAccounts })
+      .from(schema.posts)
+      .innerJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
+      .where(
+        and(
+          eq(schema.posts.status, "Posted"),
+          gte(schema.posts.postedAt, istDayStart(fromYmd)),
+          owners ? inArray(schema.socialAccounts.owner, owners) : undefined,
+          platform ? eq(schema.socialAccounts.platform, platform) : undefined,
+        ),
+      )
+      .orderBy(desc(schema.posts.postedAt));
+    const metrics = await latestMetricsFor(rows.map((r) => r.post.id));
+    return rows.map((r) => ({ ...r, metric: metrics.get(r.post.id) ?? null }));
+  } catch (error) {
+    console.error("publishedSince() database error:", error);
+    return [];
+  }
 }
 
 export type Totals = {
@@ -332,14 +367,18 @@ export async function inboundDashboard(
   weeks = 10,
   opts: { platform?: string | null } = {},
 ): Promise<InboundDashboard> {
-  const db = await getDb();
-  const platform = opts.platform || null;
-  const ws = weekStart(today);
-  const prevWs = addDays(ws, -7);
-  const weekList = Array.from({ length: weeks }, (_, i) => addDays(ws, -7 * (weeks - 1 - i)));
-  const since30 = addDays(today, -29);
-  const from = weekList[0] < since30 ? weekList[0] : since30;
-  const A = schema.socialAccounts;
+  // Initialize fallback values used in catch block
+  const platform = opts.platform ?? null;
+  const weekList = Array.from({ length: weeks }, (_, i) => addDays(todayIST(), -7 * (weeks - 1 - i)));
+  const platformList = platform ? [platform] : [...PLATFORMS];
+
+  try {
+    const db = await getDb();
+    const ws = weekStart(today);
+    const prevWs = addDays(ws, -7);
+    const since30 = addDays(today, -29);
+    const from = weekList[0] < since30 ? weekList[0] : since30;
+    const A = schema.socialAccounts;
 
   const [rows, accounts, snaps, [lastPost], [lastAccount]] = await Promise.all([
     publishedSince(from, owners, platform),
@@ -467,20 +506,37 @@ export async function inboundDashboard(
   const lastNumbersAt = times.length ? new Date(Math.max(...times.map((d) => d.getTime()))) : null;
 
   return {
-    weekStart: ws,
-    platform,
-    thisWeek: { ...totals(rows.filter((r) => weekOf(r) === ws)), newFollowers: gained(allIds, ws) },
-    lastWeek: { ...totals(rows.filter((r) => weekOf(r) === prevWs)), newFollowers: gained(allIds, prevWs) },
-    bars: { weeks: weekList, values: weekList.map((w) => impressionsIn(rows, w)) },
-    trend: platformList.map((p) => {
-      const mine = rows.filter((r) => r.account.platform === p);
-      return { platform: p, values: weekList.map((w) => impressionsIn(mine, w)) };
-    }),
-    followersByWeek,
-    platforms,
-    accounts: accountLines,
-    followers: sumOver(allIds, latestOf),
-    best,
-    lastNumbersAt,
-  };
+      weekStart: ws,
+      platform,
+      thisWeek: { ...totals(rows.filter((r) => weekOf(r) === ws)), newFollowers: gained(allIds, ws) },
+      lastWeek: { ...totals(rows.filter((r) => weekOf(r) === prevWs)), newFollowers: gained(allIds, prevWs) },
+      bars: { weeks: weekList, values: weekList.map((w) => impressionsIn(rows, w)) },
+      trend: platformList.map((p) => {
+        const mine = rows.filter((r) => r.account.platform === p);
+        return { platform: p, values: weekList.map((w) => impressionsIn(mine, w)) };
+      }),
+      followersByWeek,
+      platforms,
+      accounts: accountLines,
+      followers: sumOver(allIds, latestOf),
+      best,
+      lastNumbersAt,
+    };
+  } catch (error) {
+    console.error("inboundDashboard() database error:", error);
+    return {
+      weekStart: weekStart(today),
+      platform,
+      thisWeek: { posts: 0, withNumbers: 0, impressions: null, engagement: { num: 0, den: 0 }, engagements: null, clicks: null, newFollowers: null },
+      lastWeek: { posts: 0, withNumbers: 0, impressions: null, engagement: { num: 0, den: 0 }, engagements: null, clicks: null, newFollowers: null },
+      bars: { weeks: weekList, values: weekList.map(() => null) },
+      trend: platformList.map((p) => ({ platform: p, values: weekList.map(() => null) })),
+      followersByWeek: weekList.map(() => null),
+      platforms: [],
+      accounts: [],
+      followers: null,
+      best: [],
+      lastNumbersAt: null,
+    };
+  }
 }

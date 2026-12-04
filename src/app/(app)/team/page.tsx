@@ -53,18 +53,32 @@ function memberSummary(perms: Set<string>): string {
 
 export default async function TeamPage() {
   const me = await requirePermission("team.manage");
-  const db = await getDb();
 
-  const [users, sessionCounts, memberPerms, [permsMeta]] = await Promise.all([
-    db.select().from(schema.users).orderBy(asc(schema.users.createdAt), asc(schema.users.id)),
-    db
-      .select({ userId: schema.sessions.userId, n: sql<number>`count(*)::int`, lastSeen: sql<Date>`max(${schema.sessions.lastSeenAt})`.mapWith(schema.sessions.lastSeenAt) })
-      .from(schema.sessions)
-      .where(gt(schema.sessions.expiresAt, new Date()))
-      .groupBy(schema.sessions.userId),
-    getSetting("rbac.memberPermissions"),
-    db.select({ updatedBy: schema.settings.updatedBy, updatedAt: schema.settings.updatedAt }).from(schema.settings).where(eq(schema.settings.key, "rbac.memberPermissions")),
-  ]);
+  let users: typeof schema.users.$inferSelect[] = [];
+  let sessionCounts: { userId: number; n: number; lastSeen: Date | null }[] = [];
+  let memberPerms: string[] = [];
+  let permsMeta: { updatedBy: string | null; updatedAt: Date } | null = null;
+
+  try {
+    const db = await getDb();
+    const results = await Promise.all([
+      db.select().from(schema.users).orderBy(asc(schema.users.createdAt), asc(schema.users.id)),
+      db
+        .select({ userId: schema.sessions.userId, n: sql<number>`count(*)::int`, lastSeen: sql<Date>`max(${schema.sessions.lastSeenAt})`.mapWith(schema.sessions.lastSeenAt) })
+        .from(schema.sessions)
+        .where(gt(schema.sessions.expiresAt, new Date()))
+        .groupBy(schema.sessions.userId),
+      getSetting("rbac.memberPermissions"),
+      db.select({ updatedBy: schema.settings.updatedBy, updatedAt: schema.settings.updatedAt }).from(schema.settings).where(eq(schema.settings.key, "rbac.memberPermissions")),
+    ]);
+    users = results[0];
+    sessionCounts = results[1];
+    memberPerms = results[2];
+    permsMeta = results[3][0] ?? null;
+  } catch (error) {
+    console.error("TeamPage database error:", error);
+  }
+
   const ticked = new Set<string>(memberPerms);
   const nameOf = (email: string | null) => (email ? users.find((u) => u.email === email)?.name || email.split("@")[0] : "");
   const members = users.filter((u) => u.role !== "admin" && u.active);

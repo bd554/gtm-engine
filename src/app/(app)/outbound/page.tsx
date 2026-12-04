@@ -4,6 +4,7 @@ import { and, eq, isNotNull, lte, notInArray, sql } from "drizzle-orm";
 import { ChevronRight } from "lucide-react";
 import { getDb, schema } from "@/db";
 import { can, requirePermission } from "@/lib/auth";
+import { teammates } from "@/lib/people";
 import { fmtDate, todayIST } from "@/lib/dates";
 import { fmtNum, fmtPct } from "@/lib/format";
 import { breakdown, funnelFromFacts, leadFacts, parsePeriod, PERIODS, postsChecked, rangeStart, reachOutsByPerson, type BreakdownRow, type PersonReach } from "@/lib/funnel";
@@ -26,21 +27,46 @@ export default async function OutboundPage({ searchParams }: PageProps<"/outboun
   const since = rangeStart(period);
   const today = todayIST();
 
-  const db = await getDb();
-  const L = schema.leads;
-  const [facts, posts, people, names, team, [{ due }], [{ drafts }], dms] = await Promise.all([
-    leadFacts({ side: "client", since }),
-    postsChecked(since),
-    reachOutsByPerson(since),
-    userNames(),
-    db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.active, true)),
-    db
-      .select({ due: sql<number>`count(*)::int` })
-      .from(L)
-      .where(and(eq(L.side, "client"), eq(L.archived, false), isNotNull(L.nextDate), lte(L.nextDate, today), notInArray(L.status, noFollowUpStatuses("client")))),
-    db.select({ drafts: sql<number>`count(*)::int` }).from(schema.outbox).where(eq(schema.outbox.status, "Drafted")),
-    dmsWaitingCount(),
-  ]);
+  let team: { email: string }[] = [];
+  let facts: Awaited<ReturnType<typeof leadFacts>> = [];
+  let posts: Awaited<ReturnType<typeof postsChecked>> = { checked: 0, leads: 0 };
+  let people: Awaited<ReturnType<typeof reachOutsByPerson>> = [];
+  let names: Awaited<ReturnType<typeof userNames>> = new Map();
+  let teamEmails: string[] = [];
+  let due = 0;
+  let drafts = 0;
+  let dms = 0;
+
+  try {
+    const db = await getDb();
+    const L = schema.leads;
+    const [teamResult, factsResult, postsResult, peopleResult, namesResult, teamEmailsResult, dueResult, draftsResult, dmsResult] = await Promise.all([
+      teammates(),
+      leadFacts({ side: "client", since }),
+      postsChecked(since),
+      reachOutsByPerson(since),
+      userNames(),
+      db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.active, true)),
+      db
+        .select({ due: sql<number>`count(*)::int` })
+        .from(L)
+        .where(and(eq(L.side, "client"), eq(L.archived, false), isNotNull(L.nextDate), lte(L.nextDate, today), notInArray(L.status, noFollowUpStatuses("client")))),
+      db.select({ drafts: sql<number>`count(*)::int` }).from(schema.outbox).where(eq(schema.outbox.status, "Drafted")),
+      dmsWaitingCount(),
+    ]);
+
+    team = teamResult;
+    facts = factsResult;
+    posts = postsResult;
+    people = peopleResult;
+    names = namesResult;
+    teamEmails = team.map((t) => t.email.toLowerCase());
+    due = dueResult[0]?.due ?? 0;
+    drafts = draftsResult[0]?.drafts ?? 0;
+    dms = dmsResult;
+  } catch (error) {
+    console.error("OutboundPage database error:", error);
+  }
 
   const report = funnelFromFacts("client", facts);
   const at = (status: string) => report.stages.find((s) => s.status === status)?.count ?? 0;

@@ -1,4 +1,4 @@
-import { actorOf, teammates } from "@/lib/people";
+import { actorOf, teammates, type Teammate } from "@/lib/people";
 import Link from "next/link";
 import { and, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
 import { NotebookPen } from "lucide-react";
@@ -65,25 +65,35 @@ export default async function NetworkingPage({ searchParams }: PageProps<"/netwo
   const q = one(sp.q).slice(0, 100);
   const page = clampInt(one(sp.page), 1, 100_000, 1);
 
-  const db = await getDb();
-  const team = await teammates();
-  const f = schema.founders;
-  const search: SQL | undefined = q
-    ? or(...[f.name, f.company, f.role, f.location, f.why, f.notes].map((col) => ilike(col, `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`)))
-    : undefined;
-  const where = and(search, eq(f.status, status));
+  let team: Teammate[] = [];
+  let rows: typeof schema.founders.$inferSelect[] = [];
+  let counts: { status: TabKey; n: number }[] = [];
 
-  const [rows, counts] = await Promise.all([
-    db
-      .select()
-      .from(f)
-      .where(where)
-      // New suggestions first; elsewhere whoever moved most recently.
-      .orderBy(status === "suggested" ? desc(f.createdAt) : desc(f.updatedAt), desc(f.id))
-      .limit(PAGE_SIZE)
-      .offset((page - 1) * PAGE_SIZE),
-    db.select({ status: f.status, n: sql<number>`count(*)::int` }).from(f).where(search).groupBy(f.status),
-  ]);
+  try {
+    const db = await getDb();
+    team = await teammates();
+    const f = schema.founders;
+    const search: SQL | undefined = q
+      ? or(...[f.name, f.company, f.role, f.location, f.why, f.notes].map((col) => ilike(col, `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`)))
+      : undefined;
+    const where = and(search, eq(f.status, status));
+
+    const results = await Promise.all([
+      db
+        .select()
+        .from(f)
+        .where(where)
+        // New suggestions first; elsewhere whoever moved most recently.
+        .orderBy(status === "suggested" ? desc(f.createdAt) : desc(f.updatedAt), desc(f.id))
+        .limit(PAGE_SIZE)
+        .offset((page - 1) * PAGE_SIZE),
+      db.select({ status: f.status, n: sql<number>`count(*)::int` }).from(f).where(search).groupBy(f.status),
+    ]);
+    rows = results[0];
+    counts = results[1].map(r => ({ status: r.status as TabKey, n: r.n }));
+  } catch (error) {
+    console.error("NetworkingPage database error:", error);
+  }
 
   const link = (st: string) => {
     const p = new URLSearchParams();

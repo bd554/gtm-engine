@@ -5,7 +5,7 @@ import { getDb, schema } from "@/db";
 import { requirePermission } from "@/lib/auth";
 import { fmtDateTime, todayIST } from "@/lib/dates";
 import { env, integrations, type Integrations } from "@/lib/env";
-import { getSettings, type SettingKey } from "@/lib/settings";
+import { getSettings, type SettingKey, type SettingValue } from "@/lib/settings";
 import { DAILY_CAP_TOOLS, TOOLS } from "@/lib/vocab";
 import {
   Badge,
@@ -123,24 +123,34 @@ export default async function SettingsPage({
     "connections";
   const saved = savedParam === "0" ? "same" : savedParam ? "changed" : null;
 
-  const db = await getDb();
-  const allKeys = Object.values(LABELS).flatMap((l) =>
-    Object.keys(l),
-  ) as SettingKey[];
-  const [s, meta, people] = await Promise.all([
-    getSettings(allKeys),
-    db
-      .select({
-        key: schema.settings.key,
-        updatedBy: schema.settings.updatedBy,
-        updatedAt: schema.settings.updatedAt,
-      })
-      .from(schema.settings)
-      .where(inArray(schema.settings.key, allKeys)),
-    db
-      .select({ email: schema.users.email, name: schema.users.name })
-      .from(schema.users),
-  ]);
+  let s: Record<SettingKey, SettingValue<SettingKey>> = {} as Record<SettingKey, SettingValue<SettingKey>>;
+  let meta: { key: string; updatedBy: string | null; updatedAt: Date }[] = [];
+  let people: { email: string; name: string }[] = [];
+  try {
+    const db = await getDb();
+    const allKeys = Object.values(LABELS).flatMap((l) =>
+      Object.keys(l),
+    ) as SettingKey[];
+    const [settingsResult, metaResult, peopleResult] = await Promise.all([
+      getSettings(allKeys),
+      db
+        .select({
+          key: schema.settings.key,
+          updatedBy: schema.settings.updatedBy,
+          updatedAt: schema.settings.updatedAt,
+        })
+        .from(schema.settings)
+        .where(inArray(schema.settings.key, allKeys)),
+      db
+        .select({ email: schema.users.email, name: schema.users.name })
+        .from(schema.users),
+    ]);
+    s = settingsResult;
+    meta = metaResult;
+    people = peopleResult;
+  } catch (error) {
+    console.error("SettingsPage database error:", error);
+  }
   const conn = integrations();
   const connEntries = Object.entries(conn) as [
     keyof Integrations,
@@ -150,8 +160,8 @@ export default async function SettingsPage({
   const notConnected = connEntries.filter(
     ([k, v]) => !v.connected && k !== "database",
   ).length;
-  const limits = s["tools.limits"] ?? {};
-  const caps = s["tools.dailyCaps"] ?? {};
+  const limits = (s["tools.limits"] ?? {}) as Record<string, number | string>;
+  const caps = (s["tools.dailyCaps"] ?? {}) as Record<string, number>;
   const nameOf = (email: string) =>
     people.find((p) => p.email === email)?.name || email.split("@")[0];
 
@@ -330,7 +340,7 @@ export default async function SettingsPage({
                   min={1}
                   max={100}
                   required
-                  defaultValue={s["outreach.dailyCap"]}
+                  defaultValue={(s["outreach.dailyCap"] as number) ?? 0}
                 />
               </Field>
               <Field
@@ -345,14 +355,14 @@ export default async function SettingsPage({
                   min={1}
                   max={50}
                   required
-                  defaultValue={s["outreach.maxBouncesPerDay"]}
+                  defaultValue={(s["outreach.maxBouncesPerDay"] as number) ?? 0}
                 />
               </Field>
             </FormGrid>
             <div>
               <Checkbox
                 name="verifiedOnly"
-                defaultChecked={s["outreach.verifiedOnly"]}
+                defaultChecked={s["outreach.verifiedOnly"] === true}
                 label="Only send to addresses marked Verified"
               />
               <p className="text-[12.5px] text-muted">
@@ -387,17 +397,17 @@ export default async function SettingsPage({
               <div className="flex flex-col">
                 <Checkbox
                   name="newLead"
-                  defaultChecked={s["notify.newLead"]}
+                  defaultChecked={s["notify.newLead"] === true}
                   label="A new lead comes in"
                 />
                 <Checkbox
                   name="reply"
-                  defaultChecked={s["notify.reply"]}
+                  defaultChecked={s["notify.reply"] === true}
                   label="A lead replies"
                 />
                 <Checkbox
                   name="callBooked"
-                  defaultChecked={s["notify.callBooked"]}
+                  defaultChecked={s["notify.callBooked"] === true}
                   label="A call is booked"
                 />
               </div>
@@ -446,7 +456,7 @@ export default async function SettingsPage({
           <form action={saveListeners} className="space-y-5">
             <Checkbox
               name="enabled"
-              defaultChecked={s["listeners.enabled"]}
+              defaultChecked={s["listeners.enabled"] === true}
               label="Run the hourly listeners"
             />
             <FormGrid>
@@ -462,7 +472,7 @@ export default async function SettingsPage({
                   min={1}
                   max={100}
                   required
-                  defaultValue={s["listeners.maxPerRun"]}
+                  defaultValue={(s["listeners.maxPerRun"] as number) ?? 25}
                 />
               </Field>
               <Field
@@ -477,7 +487,7 @@ export default async function SettingsPage({
                   min={1}
                   max={336}
                   required
-                  defaultValue={s["listeners.maxAgeHours"]}
+                  defaultValue={(s["listeners.maxAgeHours"] as number) ?? 72}
                 />
               </Field>
             </FormGrid>
@@ -543,7 +553,7 @@ export default async function SettingsPage({
                           <LimitInput
                             id="t-crust"
                             name="crustdataWeekly"
-                            defaultValue={weekly ? weekly : ""}
+                            defaultValue={typeof weekly === "number" ? weekly : ""}
                             suffix="a week"
                             max={100_000}
                             label={`${t.label} ${t.unit} a week`}
@@ -565,7 +575,7 @@ export default async function SettingsPage({
                           <LimitInput
                             id="c-crust-day"
                             name="crustdataRunDayCap"
-                            defaultValue={s["tools.crustdataRunDayCap"] || ""}
+                            defaultValue={typeof s["tools.crustdataRunDayCap"] === "number" ? s["tools.crustdataRunDayCap"] : ""}
                             suffix="a run day (Mon, Thu)"
                             step="any"
                             label={`${t.label} ${t.unit} on each run day, Monday and Thursday`}
@@ -602,7 +612,7 @@ export default async function SettingsPage({
                         min={1}
                         max={31}
                         required
-                        defaultValue={s["tools.planRenewDay"]}
+                        defaultValue={(s["tools.planRenewDay"] as number) ?? 21}
                       />
                     </span>
                     of each month (the last day in short months).
@@ -620,7 +630,7 @@ export default async function SettingsPage({
                         min={1}
                         max={31}
                         required
-                        defaultValue={s["tools.snitchfeedRenewDay"]}
+                        defaultValue={(s["tools.snitchfeedRenewDay"] as number) ?? 28}
                       />
                     </span>
                   </label>
@@ -638,7 +648,7 @@ export default async function SettingsPage({
                         max={25}
                         step="0.5"
                         required
-                        defaultValue={s["tools.capTolerancePct"]}
+                        defaultValue={(s["tools.capTolerancePct"] as number) ?? 5}
                       />
                     </span>
                     % before the credit guard blocks the next paid call.
@@ -653,7 +663,7 @@ export default async function SettingsPage({
                           { value: "apollo", label: "Apollo first, Prospeo last" },
                           { value: "prospeo", label: "Prospeo first, then Apollo" },
                         ]}
-                        defaultValue={(s["tools.emailFinderOrder"] ?? [])[0] === "prospeo" ? "prospeo" : "apollo"}
+                        defaultValue={(s["tools.emailFinderOrder"] as string[] | undefined)?.[0] === "prospeo" ? "prospeo" : "apollo"}
                       />
                     </span>
                     (the morning run, the hourly task and the fast track all follow it).
@@ -689,7 +699,7 @@ export default async function SettingsPage({
                         max={10_000}
                         step="0.01"
                         required
-                        defaultValue={s["ai.monthlyBudgetUsd"]}
+                        defaultValue={(s["ai.monthlyBudgetUsd"] as number) ?? 20}
                       />
                     </Field>
                     <Field
@@ -705,7 +715,7 @@ export default async function SettingsPage({
                         max={10_000}
                         step="0.01"
                         required
-                        defaultValue={s["ai.dailyBudgetUsd"]}
+                        defaultValue={(s["ai.dailyBudgetUsd"] as number) ?? 1}
                       />
                     </Field>
                     <div className="pt-1">
