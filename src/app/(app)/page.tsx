@@ -2,7 +2,7 @@ import Link from "next/link";
 import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte, ne, notInArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { business } from "@/config/business";
-import { can, requirePermission, AUTH_ENABLED } from "@/lib/auth";
+import { can, requirePermission } from "@/lib/auth";
 import { readBrief } from "@/lib/brief-types";
 import { TZ, addDays, fmtDate, fmtLongDate, fmtTime, istDayStart, parseYmd, todayIST } from "@/lib/dates";
 import { fmtNum } from "@/lib/format";
@@ -67,72 +67,67 @@ export default async function TodayPage() {
   let reviewDone: boolean = true;
   let team = await teammates();
 
-  if (AUTH_ENABLED) {
-    try {
-      const db = await getDb();
-      const n = sql<number>`count(*)::int`;
-      const zero = Promise.resolve([{ n: 0 }]);
-      const myOwners = [ownerKeyFor(user), COMPANY_OWNER];
-      const dueWhere = and(
-        eq(schema.leads.side, "client"),
-        eq(schema.leads.archived, false),
-        isNotNull(schema.leads.nextDate),
-        lte(schema.leads.nextDate, today),
-        notInArray(schema.leads.status, DONE_STATUSES),
-      );
-      const postsWhere = and(
-        gte(schema.posts.scheduledFor, dayStart),
-        lt(schema.posts.scheduledFor, dayEnd),
-        ne(schema.posts.status, "Posted"),
-        inArray(schema.socialAccounts.owner, myOwners),
-      );
+  try {
+    const db = await getDb();
+    const n = sql<number>`count(*)::int`;
+    const zero = Promise.resolve([{ n: 0 }]);
+    const myOwners = [ownerKeyFor(user), COMPANY_OWNER];
+    const dueWhere = and(
+      eq(schema.leads.side, "client"),
+      eq(schema.leads.archived, false),
+      isNotNull(schema.leads.nextDate),
+      lte(schema.leads.nextDate, today),
+      notInArray(schema.leads.status, DONE_STATUSES),
+    );
+    const postsWhere = and(
+      gte(schema.posts.scheduledFor, dayStart),
+      lt(schema.posts.scheduledFor, dayEnd),
+      ne(schema.posts.status, "Posted"),
+      inArray(schema.socialAccounts.owner, myOwners),
+    );
 
-      const results = await Promise.all([
-        db.query.briefs.findFirst({ where: eq(schema.briefs.date, today) }),
-        db.query.briefs.findFirst({ where: lt(schema.briefs.date, today), orderBy: desc(schema.briefs.date), columns: { date: true } }),
-        canLeads
-          ? db.select({ n }).from(schema.leads).where(and(eq(schema.leads.side, "client"), eq(schema.leads.archived, false), gte(schema.leads.createdAt, since)))
-          : zero,
-        canOutbox ? db.select({ n }).from(schema.outbox).where(eq(schema.outbox.status, "Drafted")) : zero,
-        canOutbox ? dmsWaitingCount() : Promise.resolve(0),
-        canLeads ? db.select({ n }).from(schema.leads).where(dueWhere) : zero,
-        canLeads
-          ? db.select({ id: schema.leads.id, name: schema.leads.name, company: schema.leads.company, nextStep: schema.leads.nextStep, nextDate: schema.leads.nextDate, ownerUserId: schema.leads.ownerUserId })
-              .from(schema.leads)
-              .where(dueWhere)
-              .orderBy(asc(schema.leads.nextDate), desc(schema.leads.score))
-              .limit(5)
-          : [],
-        canInbound
-          ? db
-              .select({ id: schema.posts.id, hook: schema.posts.hook, at: schema.posts.scheduledFor, platform: schema.socialAccounts.platform, owner: schema.socialAccounts.owner })
-              .from(schema.posts)
-              .innerJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
-              .where(postsWhere)
-              .orderBy(asc(schema.posts.scheduledFor))
-              .limit(5)
-          : [],
-        canLeads || canInbound ? recentActivity({ limit: 10, team }) : [],
-        canInbound && isSunday ? weeklyReviewDone(today) : true,
-      ]);
+    const results = await Promise.all([
+      db.query.briefs.findFirst({ where: eq(schema.briefs.date, today) }),
+      db.query.briefs.findFirst({ where: lt(schema.briefs.date, today), orderBy: desc(schema.briefs.date), columns: { date: true } }),
+      canLeads
+        ? db.select({ n }).from(schema.leads).where(and(eq(schema.leads.side, "client"), eq(schema.leads.archived, false), gte(schema.leads.createdAt, since)))
+        : zero,
+      canOutbox ? db.select({ n }).from(schema.outbox).where(eq(schema.outbox.status, "Drafted")) : zero,
+      canOutbox ? dmsWaitingCount() : Promise.resolve(0),
+      canLeads ? db.select({ n }).from(schema.leads).where(dueWhere) : zero,
+      canLeads
+        ? db.select({ id: schema.leads.id, name: schema.leads.name, company: schema.leads.company, nextStep: schema.leads.nextStep, nextDate: schema.leads.nextDate, ownerUserId: schema.leads.ownerUserId })
+            .from(schema.leads)
+            .where(dueWhere)
+            .orderBy(asc(schema.leads.nextDate), desc(schema.leads.score))
+            .limit(5)
+        : [],
+      canInbound
+        ? db
+            .select({ id: schema.posts.id, hook: schema.posts.hook, at: schema.posts.scheduledFor, platform: schema.socialAccounts.platform, owner: schema.socialAccounts.owner })
+            .from(schema.posts)
+            .innerJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
+            .where(postsWhere)
+            .orderBy(asc(schema.posts.scheduledFor))
+            .limit(5)
+        : [],
+      canLeads || canInbound ? recentActivity({ limit: 10, team }) : [],
+      canInbound && isSunday ? weeklyReviewDone(today) : true,
+    ]);
 
-      briefRow = results[0];
-      latestRow = results[1];
-      [newLeads] = results[2];
-      [drafts] = results[3];
-      dms = results[4];
-      [followUps] = results[5];
-      dueLeads = results[6] as any;
-      todaysPosts = results[7];
-      activity = results[8];
-      reviewDone = results[9];
-    } catch (error) {
-      console.error("TodayPage database error:", error);
-      // Safe defaults already set above
-    }
-  } else {
-    // Auth disabled mode - return safe defaults without database queries
-    team = await teammates();
+    briefRow = results[0];
+    latestRow = results[1];
+    [newLeads] = results[2];
+    [drafts] = results[3];
+    dms = results[4];
+    [followUps] = results[5];
+    dueLeads = results[6] as any;
+    todaysPosts = results[7];
+    activity = results[8];
+    reviewDone = results[9];
+  } catch (error) {
+    console.error("TodayPage database error:", error);
+    // Safe defaults already set above
   }
 
   const brief = briefRow ? readBrief(briefRow.content) : null;
