@@ -62,32 +62,65 @@ export async function EmailTab({
   switcher: ReactNode;
   notice: ReactNode;
 }) {
-  const db = await getDb();
   const status = skipped ? "Skipped" : "Drafted";
-  const [drafts, [{ others }], sentToday, settings, justSent, names] = await Promise.all([
-    db
-      .select()
-      .from(schema.outbox)
-      .where(eq(schema.outbox.status, status))
-      .orderBy(skipped ? desc(schema.outbox.updatedAt) : desc(schema.outbox.draftedOn), desc(schema.outbox.id))
-      .limit(200),
-    db
-      .select({ others: sql<number>`count(*)::int` })
-      .from(schema.outbox)
-      .where(eq(schema.outbox.status, skipped ? "Drafted" : "Skipped")),
-    sentTodayCount(),
-    getSettings(["outreach.dailyCap", "outreach.sendVia"]),
-    sentId
-      ? db.query.outbox.findFirst({ where: and(eq(schema.outbox.id, sentId), inArray(schema.outbox.status, [...SENT_STATUSES])) })
-      : Promise.resolve(undefined),
-    userNames(),
-  ]);
+  type Settings = {
+    "outreach.dailyCap": number;
+    "outreach.sendVia": "gmail" | "resend";
+  };
+  const fallbackSettings: Settings = { "outreach.dailyCap": 50, "outreach.sendVia": "gmail" };
+  let drafts: typeof schema.outbox.$inferSelect[] = [];
+  let others = 0;
+  let sentToday = 0;
+  let settings: Settings = { ...fallbackSettings };
+  let justSent: typeof schema.outbox.$inferSelect | undefined = undefined;
+  let names = new Map();
+  let db: Awaited<ReturnType<typeof getDb>> | null = null;
+  try {
+    db = await getDb();
+    const [draftsResult, [othersResult], sentTodayResult, settingsResult, justSentResult, namesResult] = await Promise.all([
+      db
+        .select()
+        .from(schema.outbox)
+        .where(eq(schema.outbox.status, status))
+        .orderBy(skipped ? desc(schema.outbox.updatedAt) : desc(schema.outbox.draftedOn), desc(schema.outbox.id))
+        .limit(200),
+      db
+        .select({ others: sql<number>`count(*)::int` })
+        .from(schema.outbox)
+        .where(eq(schema.outbox.status, skipped ? "Drafted" : "Skipped")),
+      sentTodayCount(),
+      getSettings(["outreach.dailyCap", "outreach.sendVia"]),
+      sentId
+        ? db.query.outbox.findFirst({ where: and(eq(schema.outbox.id, sentId), inArray(schema.outbox.status, [...SENT_STATUSES])) })
+        : Promise.resolve(undefined),
+      userNames(),
+    ]);
+    drafts = draftsResult;
+    others = othersResult.others;
+    sentToday = sentTodayResult;
+    settings = {
+      "outreach.dailyCap": settingsResult["outreach.dailyCap"],
+      "outreach.sendVia": settingsResult["outreach.sendVia"] as "gmail" | "resend",
+    };
+    justSent = justSentResult;
+    names = namesResult;
+  } catch (error) {
+    console.error("EmailTab database error:", error);
+  }
 
   const leadIds = [...new Set(drafts.map((d) => d.leadId).filter((x): x is number => Boolean(x)))];
-  const [leadRows, edits] = await Promise.all([
-    leadIds.length ? db.select().from(schema.leads).where(inArray(schema.leads.id, leadIds)) : Promise.resolve([] as Lead[]),
-    lastEdits(leadIds),
-  ]);
+  let leadRows: Lead[] = [];
+  let edits = new Map();
+  if (db) {
+    try {
+      [leadRows, edits] = await Promise.all([
+        leadIds.length ? db.select().from(schema.leads).where(inArray(schema.leads.id, leadIds)) : Promise.resolve([] as Lead[]),
+        lastEdits(leadIds),
+      ]);
+    } catch (error) {
+      console.error("EmailTab lead fetch error:", error);
+    }
+  }
   // The claim lock: a teammate's lead can't be sent from here until it's taken over.
   const holders = await holdersFor(leadRows, me);
   const holderOf = (d: OutboxItem) => (d.leadId ? holders.get(d.leadId) : undefined);
@@ -147,8 +180,14 @@ export async function EmailTab({
   const lead = open?.leadId ? leads.get(open.leadId) : undefined;
   const openProblems = open ? (problems.get(open.id) ?? []) : [];
   // The draft asked for is no longer waiting (someone sent, skipped or deleted it).
-  const gone =
-    !skipped && draftId && found < 0 && draftId !== sentId ? goneText(await db.query.outbox.findFirst({ where: eq(schema.outbox.id, draftId) }), names, me) : "";
+  let gone = "";
+  try {
+    if (!skipped && draftId && found < 0 && draftId !== sentId && db) {
+      gone = goneText(await db.query.outbox.findFirst({ where: eq(schema.outbox.id, draftId) }), names, me);
+    }
+  } catch (error) {
+    console.error("EmailTab gone check error:", error);
+  }
   const href = (id: number) => `/reach-out${qs({ draft: id, view: skipped ? "skipped" : "" })}`;
 
   return (

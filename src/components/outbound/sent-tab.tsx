@@ -78,12 +78,24 @@ export async function SentTab({
     ? or(ilike(C.company, like), ilike(C.person, like), ilike(C.email, like), ilike(C.notes, like))
     : gte(C.contactedOn, sinceYmd);
 
-  const [emails, contacts, [{ blocked }], names] = await Promise.all([
-    db.select().from(O).where(emailWhere).orderBy(desc(sql`coalesce(${O.sentAt}, ${O.updatedAt})`)).limit(300),
-    canSeeLeads ? db.select().from(C).where(contactWhere).orderBy(desc(C.contactedOn), desc(C.id)).limit(300) : Promise.resolve([] as Contact[]),
-    db.select({ blocked: sql<number>`count(*)::int` }).from(schema.suppression),
-    userNames(),
-  ]);
+  let emails: OutboxItem[] = [];
+  let contacts: Contact[] = [];
+  let blocked = 0;
+  let names: Names = new Map();
+  try {
+    const [emailsResult, contactsResult, blockedRows, namesResult] = await Promise.all([
+      db.select().from(O).where(emailWhere).orderBy(desc(sql`coalesce(${O.sentAt}, ${O.updatedAt})`)).limit(300),
+      canSeeLeads ? db.select().from(C).where(contactWhere).orderBy(desc(C.contactedOn), desc(C.id)).limit(300) : Promise.resolve([] as Contact[]),
+      db.select({ blocked: sql<number>`count(*)::int` }).from(schema.suppression),
+      userNames(),
+    ]);
+    emails = emailsResult;
+    contacts = contactsResult;
+    blocked = blockedRows[0]?.blocked ?? 0;
+    names = namesResult;
+  } catch (error) {
+    console.error("SentTab database error:", error);
+  }
 
   // Which emails can get a follow-up: the latest email to that person, no draft waiting, no reply/opt-out/bounce.
   const followUpOk = new Set<number>();

@@ -51,25 +51,40 @@ export async function DmsTab({
   /** The Done that just happened (`dm-done`), or a Done someone else beat us to (`dm-already`). */
   done: { kind: string; leadId: number | null };
 }) {
-  const [leads, strong, everyone, names] = await Promise.all([
-    dmsWaiting({ minScore: all ? 0 : DM_MIN_SCORE, limit: 100 }),
-    dmsWaitingCount(),
-    dmsWaitingCount(0),
-    userNames(),
-  ]);
+  let leads: Lead[] = [];
+  let strong = 0;
+  let everyone = 0;
+  let names: Names = new Map();
+  try {
+    [leads, strong, everyone, names] = await Promise.all([
+      dmsWaiting({ minScore: all ? 0 : DM_MIN_SCORE, limit: 100 }),
+      dmsWaitingCount(),
+      dmsWaitingCount(0),
+      userNames(),
+    ]);
+  } catch (error) {
+    console.error("DmsTab initial fetch error:", error);
+  }
   const weak = everyone - strong;
   const ids = leads.map((l) => l.id);
   const db = await getDb();
-  const [claims, holders, drafts] = await Promise.all([
-    dmClaims(ids),
-    holdersFor(leads, me),
-    ids.length
-      ? db
-          .select({ id: schema.outbox.id, leadId: schema.outbox.leadId })
-          .from(schema.outbox)
-          .where(and(eq(schema.outbox.status, "Drafted"), inArray(schema.outbox.leadId, ids)))
-      : Promise.resolve([] as { id: number; leadId: number | null }[]),
-  ]);
+  let claims: Map<number, Mark> = new Map();
+  let holders: Map<number, Holder> = new Map();
+  let drafts: { id: number; leadId: number | null }[] = [];
+  try {
+    [claims, holders, drafts] = await Promise.all([
+      dmClaims(ids),
+      holdersFor(leads, me),
+      ids.length
+        ? db
+            .select({ id: schema.outbox.id, leadId: schema.outbox.leadId })
+            .from(schema.outbox)
+            .where(and(eq(schema.outbox.status, "Drafted"), inArray(schema.outbox.leadId, ids)))
+        : Promise.resolve([] as { id: number; leadId: number | null }[]),
+    ]);
+  } catch (error) {
+    console.error("DmsTab database error:", error);
+  }
   const emailDraft = new Map(drafts.map((d) => [d.leadId, d.id]));
 
   return (
@@ -103,8 +118,13 @@ export async function DmsTab({
 
 async function DoneNotice({ done, names, me }: { done: { kind: string; leadId: number | null }; names: Names; me: string }) {
   if (!done.leadId || (done.kind !== "dm-done" && done.kind !== "dm-already" && done.kind !== "dm-held")) return null;
-  const db = await getDb();
-  const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, done.leadId) });
+  let lead: typeof schema.leads.$inferSelect | undefined = undefined;
+  try {
+    const db = await getDb();
+    lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, done.leadId) });
+  } catch (error) {
+    console.error("DoneNotice database error:", error);
+  }
   if (!lead) return null;
   const name = lead.name || lead.company || "This lead";
   if (done.kind === "dm-held") {
