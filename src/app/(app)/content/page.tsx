@@ -3,7 +3,7 @@ import { NUMBER_FIELDS } from "@/components/content/fields";
 import type { CalPost, IdeaItem, PostAs } from "@/components/content/types";
 import { business } from "@/config/business";
 import { can, requirePermission } from "@/lib/auth";
-import { addedBy, calendarPosts, listIdeas, postMoment, teamNames, type PostRow, type TeamNames } from "@/lib/content-metrics";
+import { addedBy, calendarPosts, listIdeas, postMoment, teamNames, type IdeaRow, type PostRow, type TeamNames } from "@/lib/content-metrics";
 import { addDays, daysBetween, fmtAgo, fmtDate, fmtTime, istDayStart, parseYmd, todayIST, toYmd, weekStart } from "@/lib/dates";
 import { COMPANY_OWNER, ownerKeyFor, ownerLabel } from "@/lib/owners";
 
@@ -85,7 +85,18 @@ export default async function ContentCalendarPage({ searchParams }: PageProps<"/
   const gridEnd = addDays(weekStart(addDays(nextMonthStart, -1)), 7); // exclusive
   const days = Array.from({ length: daysBetween(gridStart, gridEnd) }, (_, i) => addDays(gridStart, i));
 
-  const [rows, ideaRows, names] = await Promise.all([calendarPosts(istDayStart(gridStart), istDayStart(gridEnd)), listIdeas(), teamNames()]);
+  let rows: PostRow[] = [];
+  let ideaRows: IdeaRow[] = [];
+  let names: TeamNames = { byId: new Map(), byEmail: new Map() };
+
+  try {
+    const [calRows, ideas, teamNamesResult] = await Promise.all([calendarPosts(istDayStart(gridStart), istDayStart(gridEnd)), listIdeas(), teamNames()]);
+    rows = calRows;
+    ideaRows = ideas;
+    names = teamNamesResult;
+  } catch (error) {
+    console.error("ContentCalendarPage database error:", error);
+  }
 
   const posts = rows.map((r) => toCalPost(r, me, names, user.id, user.email)).filter((p) => p.day);
   const ideas: IdeaItem[] = ideaRows.map(({ post, account }) => {
