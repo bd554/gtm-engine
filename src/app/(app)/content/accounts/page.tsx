@@ -8,6 +8,7 @@ import { getAccounts, latestFollowers } from "@/lib/content-metrics";
 import { fmtDate } from "@/lib/dates";
 import { fmtNum } from "@/lib/format";
 import { accountsFor } from "@/lib/owners";
+import type { SocialAccount } from "@/db/schema";
 
 export const metadata = { title: "Accounts" };
 
@@ -17,7 +18,15 @@ const ROW = "grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-3 px-5 
 export default async function AccountsPage() {
   const user = await requirePermission("inbound.view");
   const canEdit = can(user, "inbound.edit");
-  const [all, followers] = await Promise.all([getAccounts(), latestFollowers()]);
+  let all: SocialAccount[] = [];
+  let followers: Map<number, { followers: number; week: string }> = new Map();
+  try {
+    const [allResult, followersResult] = await Promise.all([getAccounts(), latestFollowers()]);
+    all = allResult;
+    followers = followersResult;
+  } catch (error) {
+    console.error("AccountsPage database error:", error);
+  }
   // Your own accounts, then the company's: never a teammate's.
   const accounts = accountsFor(all, user);
 

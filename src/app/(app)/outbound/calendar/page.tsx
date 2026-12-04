@@ -40,8 +40,12 @@ export default async function ToolCalendarPage({ searchParams }: PageProps<"/out
   // Future days have nothing to count.
   const until = gridEnd < today ? gridEnd : today;
 
-  const data: CalendarData =
-    gridStart <= today ? await toolCalendar(gridStart, until) : { days: [], tools: [], firstFounderBrief: null, firstLeadRun: null };
+  let data: CalendarData = { days: [], tools: [], firstFounderBrief: null, firstLeadRun: null };
+  try {
+    data = gridStart <= today ? await toolCalendar(gridStart, until) : data;
+  } catch (error) {
+    console.error("ToolCalendarPage database error:", error);
+  }
   const inMonth = data.days.filter((d) => d.date >= first && d.date <= last);
   const total = sumDays(inMonth);
 
