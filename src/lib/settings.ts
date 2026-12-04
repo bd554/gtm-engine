@@ -122,26 +122,42 @@ type Widen<T> = T extends boolean ? boolean : T extends number ? number : T exte
 export type SettingValue<K extends SettingKey> = Widen<(typeof SETTING_DEFAULTS)[K]>;
 
 export async function getSetting<K extends SettingKey>(key: K): Promise<SettingValue<K>> {
-  const db = await getDb();
-  const row = await db.query.settings.findFirst({ where: eq(schema.settings.key, key) });
-  return (row?.value ?? SETTING_DEFAULTS[key]) as SettingValue<K>;
+  try {
+    const db = await getDb();
+    const row = await db.query.settings.findFirst({ where: eq(schema.settings.key, key) });
+    return (row?.value ?? SETTING_DEFAULTS[key]) as SettingValue<K>;
+  } catch (error) {
+    console.error("getSetting database error:", error);
+    return SETTING_DEFAULTS[key] as SettingValue<K>;
+  }
 }
 
 export async function getSettings<K extends SettingKey>(keys: K[]): Promise<{ [P in K]: SettingValue<P> }> {
-  const db = await getDb();
-  const rows = await db.select().from(schema.settings);
-  const map = new Map(rows.map((r) => [r.key, r.value]));
   const out = {} as { [P in K]: SettingValue<P> };
   for (const k of keys) {
-    (out as Record<string, unknown>)[k] = map.has(k) ? map.get(k) : SETTING_DEFAULTS[k];
+    (out as Record<string, unknown>)[k] = SETTING_DEFAULTS[k];
+  }
+  try {
+    const db = await getDb();
+    const rows = await db.select().from(schema.settings);
+    const map = new Map(rows.map((r) => [r.key, r.value]));
+    for (const k of keys) {
+      (out as Record<string, unknown>)[k] = map.has(k) ? map.get(k) : SETTING_DEFAULTS[k];
+    }
+  } catch (error) {
+    console.error("getSettings database error:", error);
   }
   return out;
 }
 
 export async function setSetting<K extends SettingKey>(key: K, value: SettingValue<K>, by: string): Promise<void> {
-  const db = await getDb();
-  await db
-    .insert(schema.settings)
-    .values({ key, value, updatedBy: by })
-    .onConflictDoUpdate({ target: schema.settings.key, set: { value, updatedBy: by, updatedAt: new Date() } });
+  try {
+    const db = await getDb();
+    await db
+      .insert(schema.settings)
+      .values({ key, value, updatedBy: by })
+      .onConflictDoUpdate({ target: schema.settings.key, set: { value, updatedBy: by, updatedAt: new Date() } });
+  } catch (error) {
+    console.error("setSetting database error:", error);
+  }
 }

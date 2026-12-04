@@ -91,9 +91,14 @@ export function actorOf(raw: string | null | undefined, team: Teammate[]): Actor
 
 /** A teammate's user id from their email (for owners). Null for Claude, the engine or unknown people. */
 export async function userIdByEmail(email: string | null | undefined): Promise<number | null> {
-  const e = (email ?? "").trim().toLowerCase();
-  if (!e.includes("@")) return null;
-  const db = await getDb();
-  const row = await db.query.users.findFirst({ where: (u, { eq: is }) => is(u.email, e), columns: { id: true, active: true } });
-  return row?.active ? row.id : null;
+  try {
+    const e = (email ?? "").trim().toLowerCase();
+    if (!e.includes("@")) return null;
+    const db = await getDb();
+    const row = await db.query.users.findFirst({ where: (u, { eq: is }) => is(u.email, e), columns: { id: true, active: true } });
+    return row?.active ? row.id : null;
+  } catch (error) {
+    console.error("userIdByEmail database error:", error);
+    return null;
+  }
 }

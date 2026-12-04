@@ -27,11 +27,16 @@ export async function saveFounderNotes(formData: FormData): Promise<ActionResult
   const parsed = NotesEdit.safeParse({ id: optInt(formData.get("id")), notes: fstr(formData.get("notes")), addedBy: fstr(formData.get("addedBy")) });
   if (!parsed.success) return { ok: false, message: "Couldn't save. Reload the page and try again." };
   const { id, notes, addedBy } = parsed.data;
-  const db = await getDb();
-  await db
-    .update(schema.founders)
-    .set({ notes: joinNotes(validAddedBy(addedBy) ? addedBy : "", notes).slice(0, 2000), updatedBy: user.email })
-    .where(eq(schema.founders.id, id));
-  revalidatePath("/networking");
-  return { ok: true, message: "Notes saved." };
+  try {
+    const db = await getDb();
+    await db
+      .update(schema.founders)
+      .set({ notes: joinNotes(validAddedBy(addedBy) ? addedBy : "", notes).slice(0, 2000), updatedBy: user.email })
+      .where(eq(schema.founders.id, id));
+    revalidatePath("/networking");
+    return { ok: true, message: "Notes saved." };
+  } catch (error) {
+    console.error("saveFounderNotes database error:", error);
+    return { ok: false, message: "Database unavailable. Please try again later." };
+  }
 }

@@ -41,7 +41,7 @@ import { Button, Field, Input, Modal, Notice, Textarea, toast } from "@/componen
 import { deleteDraft, openInGmail, saveDraft, sendDrafts, sentFromGmail, skipDraft } from "./actions";
 import { LiveRefresh } from "./live-refresh";
 import { qs } from "./links";
-import type { DraftValues, SendState } from "./types";
+import type { ActionResult, DraftValues, SendState } from "./types";
 
 type Flush = () => Promise<boolean>;
 type DeskCtx = {
@@ -367,7 +367,7 @@ export function DraftPane({
       return false;
     });
 
-  const leaveWith = (kind: "skip" | "delete", action: (fd: FormData) => Promise<void>) =>
+  const leaveWith = (kind: "skip" | "delete", action: (fd: FormData) => Promise<ActionResult | void>) =>
     run(kind, async () => {
       const fd = new FormData();
       fd.set("id", String(id));

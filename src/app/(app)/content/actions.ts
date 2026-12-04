@@ -74,8 +74,13 @@ function onDay(current: Date | null, day: string, fallbackTime: string): Date {
 
 async function findPost(id: number | null) {
   if (!id) return undefined;
-  const db = await getDb();
-  return db.query.posts.findFirst({ where: eq(schema.posts.id, id) });
+  try {
+    const db = await getDb();
+    return await db.query.posts.findFirst({ where: eq(schema.posts.id, id) });
+  } catch (error) {
+    console.error("findPost database error:", error);
+    return undefined;
+  }
 }
 
 /** Jot an idea down: no date, no account yet. */
@@ -83,10 +88,15 @@ export async function addIdea(text: string): Promise<ActionResult> {
   const user = await requirePermission("inbound.edit");
   const hook = String(text ?? "").trim().slice(0, HOOK_MAX);
   if (!hook) return fail("Write the idea first.");
-  const db = await getDb();
-  await db.insert(schema.posts).values({ hook, status: "Idea", accountId: null, ownerUserId: user.id, createdBy: user.email });
-  revalidateContent();
-  return { ok: true };
+  try {
+    const db = await getDb();
+    await db.insert(schema.posts).values({ hook, status: "Idea", accountId: null, ownerUserId: user.id, createdBy: user.email });
+    revalidateContent();
+    return { ok: true };
+  } catch (error) {
+    console.error("addIdea database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }
 
 /** Change an idea's (or any post's) text. */
@@ -96,11 +106,16 @@ export async function updateHook(id: number, text: string): Promise<ActionResult
   if (!hook) return fail("The idea can't be empty. Delete it instead.");
   const postId = toId(id);
   if (!postId) return fail("That idea no longer exists.");
-  const db = await getDb();
-  const updated = await db.update(schema.posts).set({ hook, updatedBy: user.email }).where(eq(schema.posts.id, postId)).returning({ id: schema.posts.id });
-  if (!updated[0]) return fail("That idea no longer exists.");
-  revalidateContent();
-  return { ok: true };
+  try {
+    const db = await getDb();
+    const updated = await db.update(schema.posts).set({ hook, updatedBy: user.email }).where(eq(schema.posts.id, postId)).returning({ id: schema.posts.id });
+    if (!updated[0]) return fail("That idea no longer exists.");
+    revalidateContent();
+    return { ok: true };
+  } catch (error) {
+    console.error("updateHook database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }
 
 /** Delete an idea or a post, with its numbers and screenshots (screenshots can show private things). */
@@ -108,11 +123,16 @@ export async function deletePost(id: number): Promise<ActionResult> {
   await requirePermission("inbound.edit");
   const postId = toId(id);
   if (!postId) return { ok: true };
-  const db = await getDb();
-  await db.delete(schema.screenshots).where(eq(schema.screenshots.postId, postId));
-  await db.delete(schema.posts).where(eq(schema.posts.id, postId));
-  revalidateContent();
-  return { ok: true };
+  try {
+    const db = await getDb();
+    await db.delete(schema.screenshots).where(eq(schema.screenshots.postId, postId));
+    await db.delete(schema.posts).where(eq(schema.posts.id, postId));
+    revalidateContent();
+    return { ok: true };
+  } catch (error) {
+    console.error("deletePost database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }
 
 /** "Plan a post": the hook, who posts it, where, and the day. */
@@ -128,19 +148,24 @@ export async function planPost(fd: FormData): Promise<ActionResult> {
   const today = todayIST();
   const posted = fstr(fd.get("posted")) === "on" && day <= today;
 
-  const account = await accountForPosting(owner, platform);
-  const db = await getDb();
-  await db.insert(schema.posts).values({
-    accountId: account.id,
-    hook,
-    status: posted ? "Posted" : "Scheduled",
-    scheduledFor: istDateTime(day, PLANNED_TIME),
-    postedAt: posted ? (day === today ? new Date() : istDateTime(day, POSTED_TIME)) : null,
-    ownerUserId: user.id,
-    createdBy: user.email,
-  });
-  revalidateContent();
-  return { ok: true };
+  try {
+    const account = await accountForPosting(owner, platform);
+    const db = await getDb();
+    await db.insert(schema.posts).values({
+      accountId: account.id,
+      hook,
+      status: posted ? "Posted" : "Scheduled",
+      scheduledFor: istDateTime(day, PLANNED_TIME),
+      postedAt: posted ? (day === today ? new Date() : istDateTime(day, POSTED_TIME)) : null,
+      ownerUserId: user.id,
+      createdBy: user.email,
+    });
+    revalidateContent();
+    return { ok: true };
+  } catch (error) {
+    console.error("planPost database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }
 
 /** "Put on calendar" for an idea: the day, who posts it and where. */
@@ -154,18 +179,23 @@ export async function scheduleIdea(fd: FormData): Promise<ActionResult> {
   const day = fstr(fd.get("date"));
   if (!isYmd(day)) return fail("Pick a day.");
   const account = await accountForPosting(owner, platform);
-  const db = await getDb();
-  await db
-    .update(schema.posts)
-    .set({
-      accountId: account.id,
-      scheduledFor: onDay(post.scheduledFor, day, PLANNED_TIME),
-      status: post.status === "Idea" ? "Scheduled" : post.status,
-      updatedBy: user.email,
-    })
-    .where(eq(schema.posts.id, post.id));
-  revalidateContent();
-  return { ok: true };
+  try {
+    const db = await getDb();
+    await db
+      .update(schema.posts)
+      .set({
+        accountId: account.id,
+        scheduledFor: onDay(post.scheduledFor, day, PLANNED_TIME),
+        status: post.status === "Idea" ? "Scheduled" : post.status,
+        updatedBy: user.email,
+      })
+      .where(eq(schema.posts.id, post.id));
+    revalidateContent();
+    return { ok: true };
+  } catch (error) {
+    console.error("scheduleIdea database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }
 
 /**
@@ -224,10 +254,15 @@ export async function savePost(fd: FormData): Promise<ActionResult> {
   if (fd.has("postType")) patch.postType = oneOf(POST_TYPES, fstr(fd.get("postType")));
   if (fd.has("body")) patch.body = clampStr(fd.get("body"), 20_000);
 
-  const db = await getDb();
-  await db.update(schema.posts).set({ ...patch, updatedBy: user.email }).where(eq(schema.posts.id, post.id));
-  revalidateContent();
-  return { ok: true };
+  try {
+    const db = await getDb();
+    await db.update(schema.posts).set({ ...patch, updatedBy: user.email }).where(eq(schema.posts.id, post.id));
+    revalidateContent();
+    return { ok: true };
+  } catch (error) {
+    console.error("savePost database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }
 
 /** Drag a post to another day: it keeps its time of day. */
@@ -236,21 +271,26 @@ export async function movePost(id: number, day: string): Promise<ActionResult> {
   const post = await findPost(toId(id));
   if (!post) return fail("That post no longer exists.");
   if (!isYmd(day)) return fail("Pick a day.");
-  const db = await getDb();
-  if (post.status === "Posted") {
-    if (day > todayIST()) return fail("A posted post can't move to a future day.");
-    await db
-      .update(schema.posts)
-      .set({ postedAt: onDay(post.postedAt ?? post.scheduledFor, day, POSTED_TIME), updatedBy: user.email })
-      .where(eq(schema.posts.id, post.id));
-  } else {
-    await db
-      .update(schema.posts)
-      .set({ scheduledFor: onDay(post.scheduledFor, day, PLANNED_TIME), updatedBy: user.email, ...(post.status === "Idea" ? { status: "Scheduled" } : {}) })
-      .where(eq(schema.posts.id, post.id));
+  try {
+    const db = await getDb();
+    if (post.status === "Posted") {
+      if (day > todayIST()) return fail("A posted post can't move to a future day.");
+      await db
+        .update(schema.posts)
+        .set({ postedAt: onDay(post.postedAt ?? post.scheduledFor, day, POSTED_TIME), updatedBy: user.email })
+        .where(eq(schema.posts.id, post.id));
+    } else {
+      await db
+        .update(schema.posts)
+        .set({ scheduledFor: onDay(post.scheduledFor, day, PLANNED_TIME), updatedBy: user.email, ...(post.status === "Idea" ? { status: "Scheduled" } : {}) })
+        .where(eq(schema.posts.id, post.id));
+    }
+    revalidateContent();
+    return { ok: true };
+  } catch (error) {
+    console.error("movePost database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
   }
-  revalidateContent();
-  return { ok: true };
 }
 
 /**
@@ -271,17 +311,22 @@ export async function savePostNumbers(fd: FormData): Promise<ActionResult> {
   if (!hasAnyNumber(values)) return fail("Type at least one number.");
   if (latest && POST_METRIC_FIELDS.every((f) => (latest[f.key] ?? null) === values[f.key])) return { ok: true, message: "No changes." };
 
-  const db = await getDb();
-  await db.insert(schema.postMetrics).values({
-    postId: post.id,
-    takenAt: new Date(),
-    ...values,
-    source: "manual",
-    notes: "Fixed by hand",
-    createdBy: user.email,
-  });
-  revalidateContent();
-  return { ok: true, message: "Numbers saved." };
+  try {
+    const db = await getDb();
+    await db.insert(schema.postMetrics).values({
+      postId: post.id,
+      takenAt: new Date(),
+      ...values,
+      source: "manual",
+      notes: "Fixed by hand",
+      createdBy: user.email,
+    });
+    revalidateContent();
+    return { ok: true, message: "Numbers saved." };
+  } catch (error) {
+    console.error("savePostNumbers database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -323,68 +368,73 @@ export async function uploadScreenshot(fd: FormData): Promise<UploadResult> {
   const mime = sniffImage(data);
   if (!mime) return { ok: false, error: "That doesn't look like a JPG, PNG or WebP image." };
 
-  const db = await getDb();
-  let postId: number | null = null;
-  let accountId: number | null = null;
-  let hint: { platform?: string; hook?: string } = {};
+  try {
+    const db = await getDb();
+    let postId: number | null = null;
+    let accountId: number | null = null;
+    let hint: { platform?: string; hook?: string } = {};
 
-  if (kind === "post") {
-    postId = parseId(fd.get("postId"));
-    const row = postId
-      ? (
-          await db
-            .select({ post: schema.posts, account: schema.socialAccounts })
-            .from(schema.posts)
-            .leftJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
-            .where(eq(schema.posts.id, postId))
-            .limit(1)
-        )[0]
-      : undefined;
-    if (!row) return { ok: false, error: "That post no longer exists." };
-    hint = { platform: row.account ? (PLATFORM_LABEL[row.account.platform] ?? row.account.platform) : undefined, hook: row.post.hook };
-  } else {
-    accountId = parseId(fd.get("accountId"));
-    if (accountId) {
-      const acc = await db.query.socialAccounts.findFirst({ where: eq(schema.socialAccounts.id, accountId) });
-      if (!acc) accountId = null;
-      else hint = { platform: PLATFORM_LABEL[acc.platform] ?? acc.platform };
+    if (kind === "post") {
+      postId = parseId(fd.get("postId"));
+      const row = postId
+        ? (
+            await db
+              .select({ post: schema.posts, account: schema.socialAccounts })
+              .from(schema.posts)
+              .leftJoin(schema.socialAccounts, eq(schema.socialAccounts.id, schema.posts.accountId))
+              .where(eq(schema.posts.id, postId))
+              .limit(1)
+          )[0]
+        : undefined;
+      if (!row) return { ok: false, error: "That post no longer exists." };
+      hint = { platform: row.account ? (PLATFORM_LABEL[row.account.platform] ?? row.account.platform) : undefined, hook: row.post.hook };
+    } else {
+      accountId = parseId(fd.get("accountId"));
+      if (accountId) {
+        const acc = await db.query.socialAccounts.findFirst({ where: eq(schema.socialAccounts.id, accountId) });
+        if (!acc) accountId = null;
+        else hint = { platform: PLATFORM_LABEL[acc.platform] ?? acc.platform };
+      }
     }
-  }
 
-  // Over this month's Claude budget → store the screenshot, type the numbers by hand.
-  const ai = aiEnabled() && !(await aiBudget()).over;
-  const [shot] = await db
-    .insert(schema.screenshots)
-    .values({
-      filename: clampStr(file.name, 200),
-      mime,
-      bytes: data.length,
-      data,
-      kind,
-      postId,
-      accountId,
-      extractionStatus: ai ? "none" : "skipped",
-      uploadedBy: user.email,
-    })
-    .returning({ id: schema.screenshots.id });
+    // Over this month's Claude budget → store the screenshot, type the numbers by hand.
+    const ai = aiEnabled() && !(await aiBudget()).over;
+    const [shot] = await db
+      .insert(schema.screenshots)
+      .values({
+        filename: clampStr(file.name, 200),
+        mime,
+        bytes: data.length,
+        data,
+        kind,
+        postId,
+        accountId,
+        extractionStatus: ai ? "none" : "skipped",
+        uploadedBy: user.email,
+      })
+      .returning({ id: schema.screenshots.id });
 
-  if (!ai) return { ok: true, screenshotId: shot.id, extraction: "skipped", values: {} };
+    if (!ai) return { ok: true, screenshotId: shot.id, extraction: "skipped", values: {} };
 
-  const res = kind === "post" ? await extractPostMetrics(data, mime, hint) : await extractAccountMetrics(data, mime, hint);
-  if (!res.ok) {
+    const res = kind === "post" ? await extractPostMetrics(data, mime, hint) : await extractAccountMetrics(data, mime, hint);
+    if (!res.ok) {
+      await db
+        .update(schema.screenshots)
+        .set({ extractionStatus: "failed", extractionError: res.error.slice(0, 500) })
+        .where(eq(schema.screenshots.id, shot.id));
+      return { ok: true, screenshotId: shot.id, extraction: "failed", error: res.error, values: {} };
+    }
+    await logClaudeUsage(res.usage, user.email);
+    const { platform, notes, ...values } = res.value;
     await db
       .update(schema.screenshots)
-      .set({ extractionStatus: "failed", extractionError: res.error.slice(0, 500) })
+      .set({ extracted: res.value as Record<string, unknown>, extractionStatus: "done", extractionError: null })
       .where(eq(schema.screenshots.id, shot.id));
-    return { ok: true, screenshotId: shot.id, extraction: "failed", error: res.error, values: {} };
+    return { ok: true, screenshotId: shot.id, extraction: "done", values, platform, notes };
+  } catch (error) {
+    console.error("uploadScreenshot database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
   }
-  await logClaudeUsage(res.usage, user.email);
-  const { platform, notes, ...values } = res.value;
-  await db
-    .update(schema.screenshots)
-    .set({ extracted: res.value as Record<string, unknown>, extractionStatus: "done", extractionError: null })
-    .where(eq(schema.screenshots.id, shot.id));
-  return { ok: true, screenshotId: shot.id, extraction: "done", values, platform, notes };
 }
 
 /** Save the checked numbers from a post screenshot as a new snapshot. */
@@ -393,29 +443,34 @@ export async function saveScreenshotPostMetrics(fd: FormData): Promise<ActionRes
   const screenshotId = parseId(fd.get("screenshotId"));
   const postId = parseId(fd.get("postId"));
   if (!screenshotId || !postId) return { ok: false, error: "Something went missing. Upload the screenshot again." };
-  const db = await getDb();
-  const shot = await db.query.screenshots.findFirst({
-    columns: { id: true, kind: true, postId: true },
-    where: and(eq(schema.screenshots.id, screenshotId), eq(schema.screenshots.kind, "post"), or(eq(schema.screenshots.postId, postId), isNull(schema.screenshots.postId))),
-  });
-  if (!shot) return { ok: false, error: "That screenshot doesn't belong to this post." };
-  const post = await db.query.posts.findFirst({ columns: { id: true }, where: eq(schema.posts.id, postId) });
-  if (!post) return { ok: false, error: "That post no longer exists." };
+  try {
+    const db = await getDb();
+    const shot = await db.query.screenshots.findFirst({
+      columns: { id: true, kind: true, postId: true },
+      where: and(eq(schema.screenshots.id, screenshotId), eq(schema.screenshots.kind, "post"), or(eq(schema.screenshots.postId, postId), isNull(schema.screenshots.postId))),
+    });
+    if (!shot) return { ok: false, error: "That screenshot doesn't belong to this post." };
+    const post = await db.query.posts.findFirst({ columns: { id: true }, where: eq(schema.posts.id, postId) });
+    if (!post) return { ok: false, error: "That post no longer exists." };
 
-  const values = parsePostMetrics(fd);
-  if (!hasAnyNumber(values)) return { ok: false, error: "Type at least one number before saving." };
-  await db.insert(schema.postMetrics).values({
-    postId,
-    takenAt: takenAt(fd),
-    ...values,
-    source: "screenshot",
-    screenshotId,
-    notes: clampStr(fd.get("notes"), 500),
-    createdBy: user.email,
-  });
-  if (!shot.postId) await db.update(schema.screenshots).set({ postId }).where(eq(schema.screenshots.id, screenshotId));
-  revalidateContent();
-  return { ok: true, message: "Numbers saved." };
+    const values = parsePostMetrics(fd);
+    if (!hasAnyNumber(values)) return { ok: false, error: "Type at least one number before saving." };
+    await db.insert(schema.postMetrics).values({
+      postId,
+      takenAt: takenAt(fd),
+      ...values,
+      source: "screenshot",
+      screenshotId,
+      notes: clampStr(fd.get("notes"), 500),
+      createdBy: user.email,
+    });
+    if (!shot.postId) await db.update(schema.screenshots).set({ postId }).where(eq(schema.screenshots.id, screenshotId));
+    revalidateContent();
+    return { ok: true, message: "Numbers saved." };
+  } catch (error) {
+    console.error("saveScreenshotPostMetrics database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }
 
 /** Save the checked numbers from an account screenshot into that account's week. */
@@ -427,31 +482,36 @@ export async function saveScreenshotAccountSnapshot(fd: FormData): Promise<Actio
   if (!screenshotId) return { ok: false, error: "Something went missing. Upload the screenshot again." };
   if (!accountId) return { ok: false, error: "Pick the account these numbers are for." };
   if (!isYmd(week)) return { ok: false, error: "Pick the week these numbers are for." };
-  const db = await getDb();
-  const [shot, account] = await Promise.all([
-    db.query.screenshots.findFirst({
-      columns: { id: true },
-      where: and(eq(schema.screenshots.id, screenshotId), eq(schema.screenshots.kind, "account")),
-    }),
-    db.query.socialAccounts.findFirst({ columns: { id: true }, where: eq(schema.socialAccounts.id, accountId) }),
-  ]);
-  if (!shot) return { ok: false, error: "That screenshot is missing. Upload it again." };
-  if (!account) return { ok: false, error: "That account no longer exists." };
+  try {
+    const db = await getDb();
+    const [shot, account] = await Promise.all([
+      db.query.screenshots.findFirst({
+        columns: { id: true },
+        where: and(eq(schema.screenshots.id, screenshotId), eq(schema.screenshots.kind, "account")),
+      }),
+      db.query.socialAccounts.findFirst({ columns: { id: true }, where: eq(schema.socialAccounts.id, accountId) }),
+    ]);
+    if (!shot) return { ok: false, error: "That screenshot is missing. Upload it again." };
+    if (!account) return { ok: false, error: "That account no longer exists." };
 
-  const values = parseAccountMetrics(fd);
-  if (!hasAnyNumber(values)) return { ok: false, error: "Type at least one number before saving." };
-  await upsertAccountSnapshot({
-    accountId,
-    week,
-    values,
-    source: "screenshot",
-    screenshotId,
-    notes: clampStr(fd.get("notes"), 500),
-    by: user.email,
-  });
-  await db.update(schema.screenshots).set({ accountId }).where(eq(schema.screenshots.id, screenshotId));
-  revalidatePath("/inbound");
-  return { ok: true, message: "Weekly numbers saved." };
+    const values = parseAccountMetrics(fd);
+    if (!hasAnyNumber(values)) return { ok: false, error: "Type at least one number before saving." };
+    await upsertAccountSnapshot({
+      accountId,
+      week,
+      values,
+      source: "screenshot",
+      screenshotId,
+      notes: clampStr(fd.get("notes"), 500),
+      by: user.email,
+    });
+    await db.update(schema.screenshots).set({ accountId }).where(eq(schema.screenshots.id, screenshotId));
+    revalidatePath("/inbound");
+    return { ok: true, message: "Weekly numbers saved." };
+  } catch (error) {
+    console.error("saveScreenshotAccountSnapshot database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }
 
 /** Throw away an uploaded screenshot that wasn't used (wrong image, private info on screen). */
@@ -459,8 +519,13 @@ export async function discardScreenshot(fd: FormData): Promise<ActionResult> {
   await requirePermission("inbound.edit");
   const id = parseId(fd.get("screenshotId"));
   if (!id) return { ok: true };
-  const db = await getDb();
-  await deleteScreenshotIfUnused(id);
-  const still = await db.query.screenshots.findFirst({ columns: { id: true }, where: eq(schema.screenshots.id, id) });
-  return still ? { ok: false, error: "Numbers were already saved from this screenshot, so it stays." } : { ok: true };
+  try {
+    const db = await getDb();
+    await deleteScreenshotIfUnused(id);
+    const still = await db.query.screenshots.findFirst({ columns: { id: true }, where: eq(schema.screenshots.id, id) });
+    return still ? { ok: false, error: "Numbers were already saved from this screenshot, so it stays." } : { ok: true };
+  } catch (error) {
+    console.error("discardScreenshot database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }

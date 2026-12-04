@@ -26,51 +26,56 @@ export async function holdersFor(leads: Pick<Lead, "id" | "ownerUserId">[], meEm
   const out = new Map<number, Holder>();
   if (!leads.length) return out;
   const me = meEmail.trim().toLowerCase();
-  const db = await getDb();
+  try {
+    const db = await getDb();
 
-  const ownerIds = [...new Set(leads.map((l) => l.ownerUserId).filter((x): x is number => Boolean(x)))];
-  const owners = ownerIds.length
-    ? await db
-        .select({ id: schema.users.id, email: schema.users.email, name: schema.users.name, active: schema.users.active })
-        .from(schema.users)
-        .where(inArray(schema.users.id, ownerIds))
-    : [];
-  const ownerById = new Map(owners.map((o) => [o.id, o]));
+    const ownerIds = [...new Set(leads.map((l) => l.ownerUserId).filter((x): x is number => Boolean(x)))];
+    const owners = ownerIds.length
+      ? await db
+          .select({ id: schema.users.id, email: schema.users.email, name: schema.users.name, active: schema.users.active })
+          .from(schema.users)
+          .where(inArray(schema.users.id, ownerIds))
+      : [];
+    const ownerById = new Map(owners.map((o) => [o.id, o]));
 
-  const E = schema.leadEvents;
-  const claims = await db
-    .select({ leadId: E.leadId, actor: E.actor, at: E.createdAt })
-    .from(E)
-    .where(
-      and(
-        inArray(
-          E.leadId,
-          leads.map((l) => l.id),
+    const E = schema.leadEvents;
+    const claims = await db
+      .select({ leadId: E.leadId, actor: E.actor, at: E.createdAt })
+      .from(E)
+      .where(
+        and(
+          inArray(
+            E.leadId,
+            leads.map((l) => l.id),
+          ),
+          eq(E.type, "note"),
+          like(E.body, CLAIM_LIKE),
+          gte(E.createdAt, new Date(Date.now() - CLAIM_HOURS * 3_600_000)),
         ),
-        eq(E.type, "note"),
-        like(E.body, CLAIM_LIKE),
-        gte(E.createdAt, new Date(Date.now() - CLAIM_HOURS * 3_600_000)),
-      ),
-    )
-    .orderBy(desc(E.createdAt))
-    .limit(1000);
-  const lastClaim = new Map<number, { actor: string; at: Date }>();
-  for (const c of claims) if (!lastClaim.has(c.leadId)) lastClaim.set(c.leadId, { actor: c.actor, at: c.at });
+      )
+      .orderBy(desc(E.createdAt))
+      .limit(1000);
+    const lastClaim = new Map<number, { actor: string; at: Date }>();
+    for (const c of claims) if (!lastClaim.has(c.leadId)) lastClaim.set(c.leadId, { actor: c.actor, at: c.at });
 
-  const names = new Map(owners.map((o) => [o.email.toLowerCase(), firstOf(o.name, o.email)]));
-  for (const l of leads) {
-    const o = l.ownerUserId ? ownerById.get(l.ownerUserId) : undefined;
-    if (o && o.active && o.email.toLowerCase() !== me) {
-      out.set(l.id, { name: firstOf(o.name, o.email), email: o.email, why: "owner", at: null });
-      continue;
+    const names = new Map(owners.map((o) => [o.email.toLowerCase(), firstOf(o.name, o.email)]));
+    for (const l of leads) {
+      const o = l.ownerUserId ? ownerById.get(l.ownerUserId) : undefined;
+      if (o && o.active && o.email.toLowerCase() !== me) {
+        out.set(l.id, { name: firstOf(o.name, o.email), email: o.email, why: "owner", at: null });
+        continue;
+      }
+      // An owner who is me (or none): a fresh claim by someone else still holds it.
+      const c = lastClaim.get(l.id);
+      if (c && c.actor.includes("@") && c.actor.toLowerCase() !== me && !o) {
+        out.set(l.id, { name: names.get(c.actor.toLowerCase()) ?? firstOf("", c.actor), email: c.actor, why: "claim", at: c.at });
+      }
     }
-    // An owner who is me (or none): a fresh claim by someone else still holds it.
-    const c = lastClaim.get(l.id);
-    if (c && c.actor.includes("@") && c.actor.toLowerCase() !== me && !o) {
-      out.set(l.id, { name: names.get(c.actor.toLowerCase()) ?? firstOf("", c.actor), email: c.actor, why: "claim", at: c.at });
-    }
+    return out;
+  } catch (error) {
+    console.error("holdersFor database error:", error);
+    return out;
   }
-  return out;
 }
 
 /** Who else holds this one lead, or null. */
@@ -80,18 +85,23 @@ export async function heldByOther(lead: Pick<Lead, "id" | "ownerUserId">, meEmai
 
 /** Take a lead over on purpose: I become its owner, and the timeline says from whom. */
 export async function takeOverLead(leadId: number, meEmail: string): Promise<boolean> {
-  const db = await getDb();
-  const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
-  if (!lead) return false;
-  const me = await userIdByEmail(meEmail);
-  if (!me) return false;
-  const holder = await heldByOther(lead, meEmail);
-  await db.update(schema.leads).set({ ownerUserId: me }).where(eq(schema.leads.id, leadId));
-  await db.insert(schema.leadEvents).values({
-    leadId,
-    type: "owner",
-    body: holder ? `Took this over from ${holder.name}.` : "Took this lead.",
-    actor: meEmail,
-  });
-  return true;
+  try {
+    const db = await getDb();
+    const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
+    if (!lead) return false;
+    const me = await userIdByEmail(meEmail);
+    if (!me) return false;
+    const holder = await heldByOther(lead, meEmail);
+    await db.update(schema.leads).set({ ownerUserId: me }).where(eq(schema.leads.id, leadId));
+    await db.insert(schema.leadEvents).values({
+      leadId,
+      type: "owner",
+      body: holder ? `Took this over from ${holder.name}.` : "Took this lead.",
+      actor: meEmail,
+    });
+    return true;
+  } catch (error) {
+    console.error("takeOverLead database error:", error);
+    return false;
+  }
 }

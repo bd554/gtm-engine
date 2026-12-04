@@ -64,7 +64,6 @@ export async function SentTab({
   switcher: ReactNode;
   notice: ReactNode;
 }) {
-  const db = await getDb();
   const sinceYmd = addDays(todayIST(), -(DAYS - 1));
   const like = q ? `%${escapeLike(q)}%` : "";
   const O = schema.outbox;
@@ -78,11 +77,13 @@ export async function SentTab({
     ? or(ilike(C.company, like), ilike(C.person, like), ilike(C.email, like), ilike(C.notes, like))
     : gte(C.contactedOn, sinceYmd);
 
+  let db: Awaited<ReturnType<typeof getDb>> | null = null;
   let emails: OutboxItem[] = [];
   let contacts: Contact[] = [];
   let blocked = 0;
   let names: Names = new Map();
   try {
+    db = await getDb();
     const [emailsResult, contactsResult, blockedRows, namesResult] = await Promise.all([
       db.select().from(O).where(emailWhere).orderBy(desc(sql`coalesce(${O.sentAt}, ${O.updatedAt})`)).limit(300),
       canSeeLeads ? db.select().from(C).where(contactWhere).orderBy(desc(C.contactedOn), desc(C.id)).limit(300) : Promise.resolve([] as Contact[]),
@@ -99,21 +100,25 @@ export async function SentTab({
 
   // Which emails can get a follow-up: the latest email to that person, no draft waiting, no reply/opt-out/bounce.
   const followUpOk = new Set<number>();
-  if (canSend && emails.some((e) => e.status === "Sent")) {
-    const leadIds = [...new Set(emails.map((r) => r.leadId).filter((x): x is number => Boolean(x)))];
-    const addrs = [...new Set(emails.map((r) => normEmail(r.toEmail)).filter(Boolean))];
-    const related = await db
-      .select({ id: O.id, leadId: O.leadId, toEmail: O.toEmail, status: O.status, type: O.type, sentAt: O.sentAt })
-      .from(O)
-      .where(or(leadIds.length ? inArray(O.leadId, leadIds) : undefined, addrs.length ? inArray(sql`lower(${O.toEmail})`, addrs) : undefined));
-    for (const r of emails) {
-      if (r.status !== "Sent") continue;
-      const email = normEmail(r.toEmail);
-      const mine = related.filter((x) => (r.leadId && x.leadId === r.leadId) || normEmail(x.toEmail) === email);
-      if (mine.some((x) => ["Drafted", "Replied", "Opted out", "Bounced"].includes(x.status))) continue;
-      const sent = mine.filter((x) => (SENT_STATUSES as readonly string[]).includes(x.status));
-      const latest = sent.reduce<(typeof sent)[number] | null>((a, x) => (!a || (x.sentAt?.getTime() ?? 0) > (a.sentAt?.getTime() ?? 0) ? x : a), null);
-      if (latest?.id === r.id && nextFollowUp(sent.map((x) => x.type))) followUpOk.add(r.id);
+  if (canSend && emails.some((e) => e.status === "Sent") && db) {
+    try {
+      const leadIds = [...new Set(emails.map((r) => r.leadId).filter((x): x is number => Boolean(x)))];
+      const addrs = [...new Set(emails.map((r) => normEmail(r.toEmail)).filter(Boolean))];
+      const related = await db
+        .select({ id: O.id, leadId: O.leadId, toEmail: O.toEmail, status: O.status, type: O.type, sentAt: O.sentAt })
+        .from(O)
+        .where(or(leadIds.length ? inArray(O.leadId, leadIds) : undefined, addrs.length ? inArray(sql`lower(${O.toEmail})`, addrs) : undefined));
+      for (const r of emails) {
+        if (r.status !== "Sent") continue;
+        const email = normEmail(r.toEmail);
+        const mine = related.filter((x) => (r.leadId && x.leadId === r.leadId) || normEmail(x.toEmail) === email);
+        if (mine.some((x) => ["Drafted", "Replied", "Opted out", "Bounced"].includes(x.status))) continue;
+        const sent = mine.filter((x) => (SENT_STATUSES as readonly string[]).includes(x.status));
+        const latest = sent.reduce<(typeof sent)[number] | null>((a, x) => (!a || (x.sentAt?.getTime() ?? 0) > (a.sentAt?.getTime() ?? 0) ? x : a), null);
+        if (latest?.id === r.id && nextFollowUp(sent.map((x) => x.type))) followUpOk.add(r.id);
+      }
+    } catch (error) {
+      console.error("SentTab follow-up calculation error:", error);
     }
   }
 

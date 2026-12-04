@@ -27,50 +27,60 @@ export async function updateChannel(fd: FormData): Promise<ActionResult> {
   const user = await requirePermission("playbook.edit");
   const id = optInt(fd.get("id"));
   if (!id || id < 1) return { ok: false, message: "Couldn't find that channel. Reload the page." };
-  const db = await getDb();
-  const ch = await db.query.channels.findFirst({ where: eq(schema.channels.id, id) });
-  if (!ch) return { ok: false, message: "Couldn't find that channel. Reload the page." };
-  await db
-    .update(schema.channels)
-    .set({
-      status: pick(fstr(fd.get("status")), CHANNEL_STATUSES, ch.status as (typeof CHANNEL_STATUSES)[number]),
-      leadQuality: pick(fstr(fd.get("leadQuality")), LEAD_QUALITY, ch.leadQuality as (typeof LEAD_QUALITY)[number]),
-      weeklyTarget: fd.has("weeklyTarget") ? target(fd.get("weeklyTarget")) : ch.weeklyTarget,
-      how: fd.has("how") ? fstr(fd.get("how")).slice(0, 300) : ch.how,
-      planOfAction: fd.has("planOfAction") ? fstr(fd.get("planOfAction")).slice(0, 1000) : ch.planOfAction,
-      updatedBy: user.email,
-    })
-    .where(eq(schema.channels.id, id));
-  revalidatePath("/channels");
-  return { ok: true, message: `${ch.name} saved.` };
+  try {
+    const db = await getDb();
+    const ch = await db.query.channels.findFirst({ where: eq(schema.channels.id, id) });
+    if (!ch) return { ok: false, message: "Couldn't find that channel. Reload the page." };
+    await db
+      .update(schema.channels)
+      .set({
+        status: pick(fstr(fd.get("status")), CHANNEL_STATUSES, ch.status as (typeof CHANNEL_STATUSES)[number]),
+        leadQuality: pick(fstr(fd.get("leadQuality")), LEAD_QUALITY, ch.leadQuality as (typeof LEAD_QUALITY)[number]),
+        weeklyTarget: fd.has("weeklyTarget") ? target(fd.get("weeklyTarget")) : ch.weeklyTarget,
+        how: fd.has("how") ? fstr(fd.get("how")).slice(0, 300) : ch.how,
+        planOfAction: fd.has("planOfAction") ? fstr(fd.get("planOfAction")).slice(0, 1000) : ch.planOfAction,
+        updatedBy: user.email,
+      })
+      .where(eq(schema.channels.id, id));
+    revalidatePath("/channels");
+    return { ok: true, message: `${ch.name} saved.` };
+  } catch (error) {
+    console.error("updateChannel database error:", error);
+    return { ok: false, message: "Database unavailable. Please try again later." };
+  }
 }
 
 export async function addChannel(fd: FormData): Promise<ActionResult> {
   const user = await requirePermission("playbook.edit");
   const name = fstr(fd.get("name")).replace(/\s+/g, " ").slice(0, 80);
   if (!name) return { ok: false, message: "Give the channel a name." };
-  const db = await getDb();
-  const same = await db.query.channels.findFirst({ where: eq(sql`lower(${schema.channels.name})`, name.toLowerCase()) });
-  if (same) return { ok: false, message: `"${same.name}" is already on the list.` };
-  const [{ max }] = await db.select({ max: sql<number>`coalesce(max(${schema.channels.sortOrder}), 0)::int` }).from(schema.channels);
+  try {
+    const db = await getDb();
+    const same = await db.query.channels.findFirst({ where: eq(sql`lower(${schema.channels.name})`, name.toLowerCase()) });
+    if (same) return { ok: false, message: `"${same.name}" is already on the list.` };
+    const [{ max }] = await db.select({ max: sql<number>`coalesce(max(${schema.channels.sortOrder}), 0)::int` }).from(schema.channels);
 
-  await db
-    .insert(schema.channels)
-    .values({
-      name,
-      how: fstr(fd.get("how")).slice(0, 300),
-      direction: pick(fstr(fd.get("direction")), CHANNEL_DIRECTIONS, "Outbound"),
-      side: pick(fstr(fd.get("side")), CHANNEL_SIDES, "Both"),
-      leadQuality: pick(fstr(fd.get("leadQuality")), LEAD_QUALITY, "Medium"),
-      status: pick(fstr(fd.get("status")), CHANNEL_STATUSES, "Not started"),
-      weeklyTarget: target(fd.get("weeklyTarget")),
-      planOfAction: fstr(fd.get("planOfAction")).slice(0, 1000),
-      sortOrder: max + 1,
-      updatedBy: user.email,
-    })
-    .onConflictDoNothing();
-  revalidatePath("/channels");
-  revalidatePath("/outbound");
-  revalidatePath("/inbound");
-  return { ok: true, message: `Added ${name}. Leads whose source is "${name}" count towards it.` };
+    await db
+      .insert(schema.channels)
+      .values({
+        name,
+        how: fstr(fd.get("how")).slice(0, 300),
+        direction: pick(fstr(fd.get("direction")), CHANNEL_DIRECTIONS, "Outbound"),
+        side: pick(fstr(fd.get("side")), CHANNEL_SIDES, "Both"),
+        leadQuality: pick(fstr(fd.get("leadQuality")), LEAD_QUALITY, "Medium"),
+        status: pick(fstr(fd.get("status")), CHANNEL_STATUSES, "Not started"),
+        weeklyTarget: target(fd.get("weeklyTarget")),
+        planOfAction: fstr(fd.get("planOfAction")).slice(0, 1000),
+        sortOrder: max + 1,
+        updatedBy: user.email,
+      })
+      .onConflictDoNothing();
+    revalidatePath("/channels");
+    revalidatePath("/outbound");
+    revalidatePath("/inbound");
+    return { ok: true, message: `Added ${name}. Leads whose source is "${name}" count towards it.` };
+  } catch (error) {
+    console.error("addChannel database error:", error);
+    return { ok: false, message: "Database unavailable. Please try again later." };
+  }
 }

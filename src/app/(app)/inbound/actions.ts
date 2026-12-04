@@ -28,9 +28,14 @@ export async function saveAccountNumbers(fd: FormData): Promise<ActionResult> {
   if (bad) return { ok: false, error: `${bad} should be a number, like 2941 or 2.9K.` };
   const values = parseAccountMetrics(fd);
   if (!hasAnyNumber(values)) return { ok: false, error: "Type at least one number." };
-  const account = await accountForPosting(owner, platform as Platform);
-  await upsertAccountSnapshot({ accountId: account.id, week, values, source: "manual", notes: "", by: user.email });
-  revalidatePath("/inbound");
-  revalidatePath("/content/accounts");
-  return { ok: true, message: "Numbers saved." };
+  try {
+    const account = await accountForPosting(owner, platform as Platform);
+    await upsertAccountSnapshot({ accountId: account.id, week, values, source: "manual", notes: "", by: user.email });
+    revalidatePath("/inbound");
+    revalidatePath("/content/accounts");
+    return { ok: true, message: "Numbers saved." };
+  } catch (error) {
+    console.error("saveAccountNumbers database error:", error);
+    return { ok: false, error: "Database unavailable. Please try again later." };
+  }
 }

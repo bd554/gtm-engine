@@ -40,8 +40,13 @@ function refresh() {
 async function findItem(fd: FormData): Promise<OutboxItem | null> {
   const id = optInt(fd.get("id"));
   if (!id || id < 1) return null;
-  const db = await getDb();
-  return (await db.query.outbox.findFirst({ where: eq(schema.outbox.id, id) })) ?? null;
+  try {
+    const db = await getDb();
+    return (await db.query.outbox.findFirst({ where: eq(schema.outbox.id, id) })) ?? null;
+  } catch (error) {
+    console.error("findItem database error:", error);
+    return null;
+  }
 }
 
 function pick<T extends string>(v: string, list: readonly T[]): T | null {
@@ -81,7 +86,13 @@ async function saveDraftNow(fd: FormData, { revalidate }: { revalidate: boolean 
   if (!subject) return { ok: false, message: "Add a subject." };
   if (!body) return { ok: false, message: "The email is empty." };
 
-  const db = await getDb();
+  let db;
+  try {
+    db = await getDb();
+  } catch (error) {
+    console.error("saveDraftNow database error:", error);
+    return { ok: false, message: "Couldn't connect to database. Try again." };
+  }
   const changedByOthers =
     fd.get("force") !== "1" &&
     fd.has("baseBody") &&
@@ -104,9 +115,14 @@ async function saveDraftNow(fd: FormData, { revalidate }: { revalidate: boolean 
 
   const unchanged = toEmail === item.toEmail && subject === item.subject && body === item.body && emailStatus === item.emailStatus;
   if (!unchanged) {
-    await db.update(schema.outbox).set({ toEmail, subject, body, emailStatus, error: null }).where(eq(schema.outbox.id, item.id));
-    if (item.leadId) await logDraftEdit(item.leadId, item.type, user.email);
-    if (revalidate) revalidatePath("/reach-out");
+    try {
+      await db.update(schema.outbox).set({ toEmail, subject, body, emailStatus, error: null }).where(eq(schema.outbox.id, item.id));
+      if (item.leadId) await logDraftEdit(item.leadId, item.type, user.email);
+      if (revalidate) revalidatePath("/reach-out");
+    } catch (error) {
+      console.error("saveDraftNow update error:", error);
+      return { ok: false, message: "Couldn't save. Try again." };
+    }
   }
   return {
     ok: true,
@@ -115,16 +131,21 @@ async function saveDraftNow(fd: FormData, { revalidate }: { revalidate: boolean 
   };
 }
 
-export async function skipDraft(fd: FormData): Promise<void> {
+export async function skipDraft(fd: FormData): Promise<ActionResult> {
   const user = await requirePermission("outbox.send");
   const item = await findItem(fd);
-  if (item?.status === "Drafted") {
+  if (!item || item.status !== "Drafted") return { ok: false, message: "Draft no longer exists." };
+  try {
     const db = await getDb();
     await db.update(schema.outbox).set({ status: "Skipped", notes: `Skipped by ${user.email}`, gmailDraftId: null, gmailThreadId: null }).where(eq(schema.outbox.id, item.id));
     if (item.leadId) await addLeadNote(item.leadId, `Skipped the ${item.type.toLowerCase()} draft "${item.subject}".`, user.email);
     await dropGmailDraft(item);
+    refresh();
+    return { ok: true, message: "Draft skipped." };
+  } catch (error) {
+    console.error("skipDraft database error:", error);
+    return { ok: false, message: "Couldn't skip. Try again." };
   }
-  refresh();
 }
 
 /** The Gmail draft written for this email, if any, goes too (best effort). */
@@ -136,21 +157,31 @@ async function dropGmailDraft(item: OutboxItem): Promise<void> {
 export async function deleteDraft(fd: FormData): Promise<void> {
   const user = await requirePermission("outbox.send");
   const item = await findItem(fd);
-  if (item && (item.status === "Drafted" || item.status === "Skipped")) {
+  if (!item || !(item.status === "Drafted" || item.status === "Skipped")) return;
+  try {
     const db = await getDb();
     await db.delete(schema.outbox).where(eq(schema.outbox.id, item.id));
     if (item.leadId) await addLeadNote(item.leadId, `Deleted the ${item.type.toLowerCase()} draft "${item.subject}".`, user.email);
     await dropGmailDraft(item);
+    refresh();
+  } catch (error) {
+    console.error("deleteDraft database error:", error);
   }
-  refresh();
 }
 
 export async function backToDrafts(fd: FormData): Promise<void> {
-  await requirePermission("outbox.send");
+  const user = await requirePermission("outbox.send");
   const item = await findItem(fd);
-  if (item?.status === "Skipped") {
+  if (!item || item.status !== "Skipped") {
+    refresh();
+    redirect("/reach-out");
+    return;
+  }
+  try {
     const db = await getDb();
     await db.update(schema.outbox).set({ status: "Drafted", notes: "" }).where(eq(schema.outbox.id, item.id));
+  } catch (error) {
+    console.error("backToDrafts database error:", error);
   }
   refresh();
   redirect(item ? `/reach-out?draft=${item.id}` : "/reach-out");
@@ -169,7 +200,14 @@ export async function sendDrafts(rawIds: unknown): Promise<SendState> {
     : [];
   if (!ids.length) return { at, results: [], message: "Nothing was selected." };
 
-  const db = await getDb();
+  let db;
+  try {
+    db = await getDb();
+  } catch (error) {
+    console.error("sendDrafts database error:", error);
+    return { at, results: [], message: "Couldn't connect to database. Try again." };
+  }
+
   const rows = await db.select().from(schema.outbox).where(inArray(schema.outbox.id, ids));
 
   // An address verified on the lead's page counts for its waiting drafts too.
@@ -177,12 +215,21 @@ export async function sendDrafts(rawIds: unknown): Promise<SendState> {
   const leads = leadIds.length ? await db.select().from(schema.leads).where(inArray(schema.leads.id, leadIds)) : [];
   for (const r of rows) {
     if (r.status === "Drafted" && verifiedByLead(r, leads.find((l) => l.id === r.leadId))) {
-      await db.update(schema.outbox).set({ emailStatus: "Verified" }).where(eq(schema.outbox.id, r.id));
+      try {
+        await db.update(schema.outbox).set({ emailStatus: "Verified" }).where(eq(schema.outbox.id, r.id));
+      } catch (error) {
+        console.error("sendDrafts verify update error:", error);
+      }
     }
   }
 
   // Never sent: follow-ups still holding the placeholder line, and needy lines ("If this isn't relevant…").
-  const optOutRequired = await getSetting("outreach.requireOptOut");
+  let optOutRequired = false;
+  try {
+    optOutRequired = await getSetting("outreach.requireOptOut");
+  } catch (error) {
+    console.error("sendDrafts getSetting error:", error);
+  }
   const held = new Map<number, string>();
   for (const r of rows) {
     if (r.status !== "Drafted") continue;
@@ -191,7 +238,12 @@ export async function sendDrafts(rawIds: unknown): Promise<SendState> {
   }
   // The claim lock: a teammate's lead is never sent from someone else's Send.
   const lockLeads = leads.filter((l) => rows.some((r) => r.leadId === l.id && r.status === "Drafted"));
-  const holders = await holdersFor(lockLeads, user.email);
+  let holders: Map<number, { name: string }> = new Map();
+  try {
+    holders = await holdersFor(lockLeads, user.email);
+  } catch (error) {
+    console.error("sendDrafts holdersFor error:", error);
+  }
   for (const r of rows) {
     const h = r.leadId ? holders.get(r.leadId) : undefined;
     if (h && r.status === "Drafted" && !held.has(r.id)) held.set(r.id, `Not sent: ${h.name} is on this lead. Take it over first.`);
@@ -237,15 +289,27 @@ export async function openInGmail(fd: FormData): Promise<GmailOpenResult> {
     saved = r.saved;
   }
 
-  const db = await getDb();
   const item = await findItem(fd);
   if (!item || item.status !== "Drafted") return { ok: false, gone: true, message: goneText(item, await userNames(), user.email) };
+
+  let db;
+  try {
+    db = await getDb();
+  } catch (error) {
+    console.error("openInGmail database error:", error);
+    return { ok: false, message: "Couldn't connect to database. Try again." };
+  }
+
   const lead = item.leadId ? await db.query.leads.findFirst({ where: eq(schema.leads.id, item.leadId) }) : null;
 
   let draft = item;
   if (verifiedByLead(item, lead)) {
-    await db.update(schema.outbox).set({ emailStatus: "Verified" }).where(eq(schema.outbox.id, item.id));
-    draft = { ...item, emailStatus: "Verified" };
+    try {
+      await db.update(schema.outbox).set({ emailStatus: "Verified" }).where(eq(schema.outbox.id, item.id));
+      draft = { ...item, emailStatus: "Verified" };
+    } catch (error) {
+      console.error("openInGmail verify update error:", error);
+    }
   }
   if (hasPlaceholder(draft.body)) return { ok: false, message: "Replace the placeholder line first." };
   if (!(await getSetting("outreach.requireOptOut")) && neediness(draft.body)) return { ok: false, message: `Take out "${neediness(draft.body)}" first.` };
@@ -253,9 +317,19 @@ export async function openInGmail(fd: FormData): Promise<GmailOpenResult> {
     const holder = await heldByOther(lead, user.email);
     if (holder) return { ok: false, message: `${holder.name} is on this lead. Take it over first.` };
   }
-  const problem = await gmailProblem(draft);
+  let problem: string | null | undefined;
+  try {
+    problem = await gmailProblem(draft);
+  } catch (error) {
+    console.error("openInGmail gmailProblem error:", error);
+    problem = "Couldn't check the draft. Try again later.";
+  }
   if (problem) {
-    await db.update(schema.outbox).set({ error: problem }).where(eq(schema.outbox.id, item.id));
+    try {
+      await db.update(schema.outbox).set({ error: problem }).where(eq(schema.outbox.id, item.id));
+    } catch (error) {
+      console.error("openInGmail error update error:", error);
+    }
     return { ok: false, message: problem };
   }
 
@@ -285,14 +359,21 @@ export async function openInGmail(fd: FormData): Promise<GmailOpenResult> {
   if (gmailConfigured() && (await gmailConnection(sender.address))) {
     // A draft someone else wrote for this email (before a take-over) goes; their own one is updated.
     const mine = item.gmailOpenedBy?.toLowerCase() === user.email.toLowerCase();
-    const [w] = await Promise.all([
-      writeGmailDraft(sender.address, { from: sender.from, to, subject, text, html }, mine ? item.gmailDraftId : null),
-      mine ? null : dropGmailDraft(item),
-    ]);
+    let w: { ok: boolean; error?: string; messageId?: string; draftId?: string; threadId?: string } = { ok: false };
+    try {
+      w = await writeGmailDraft(sender.address, { from: sender.from, to, subject, text, html }, mine ? item.gmailDraftId : null);
+    } catch (error) {
+      console.error("openInGmail writeGmailDraft error:", error);
+      w.error = "Couldn't write to Gmail. Try again.";
+    }
     if (w.ok) {
-      url = gmailDraftUrl(sender.address, w.messageId);
+      if (w.messageId) url = gmailDraftUrl(sender.address, w.messageId);
       await claim;
-      await db.update(schema.outbox).set({ gmailDraftId: w.draftId, gmailThreadId: w.threadId }).where(eq(schema.outbox.id, item.id));
+      try {
+        await db.update(schema.outbox).set({ gmailDraftId: w.draftId, gmailThreadId: w.threadId }).where(eq(schema.outbox.id, item.id));
+      } catch (error) {
+        console.error("openInGmail update error:", error);
+      }
     } else {
       warning = `Couldn't write the draft into your Gmail (${w.error}). It opened as a new email with the text filled in instead.`;
     }
@@ -306,7 +387,11 @@ export async function openInGmail(fd: FormData): Promise<GmailOpenResult> {
 /** "Disconnect Gmail": the engine forgets its access (and asks Google to revoke it). */
 export async function disconnectGmail(): Promise<void> {
   const user = await requirePermission("outbox.send");
-  await removeGmailConnection((await senderFor(user.email)).address);
+  try {
+    await removeGmailConnection((await senderFor(user.email)).address);
+  } catch (error) {
+    console.error("disconnectGmail error:", error);
+  }
   revalidatePath("/reach-out");
 }
 
@@ -316,10 +401,14 @@ export async function sentFromGmail(fd: FormData): Promise<ActionResult> {
   const item = await findItem(fd);
   if (!item || item.status !== "Drafted") return { ok: false, message: goneText(item, await userNames(), user.email) };
   if (item.leadId) {
-    const db = await getDb();
-    const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, item.leadId) });
-    const holder = lead ? await heldByOther(lead, user.email) : null;
-    if (holder) return { ok: false, message: `${holder.name} is on this lead now. Check with them before marking it sent.` };
+    try {
+      const db = await getDb();
+      const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, item.leadId) });
+      const holder = lead ? await heldByOther(lead, user.email) : null;
+      if (holder) return { ok: false, message: `${holder.name} is on this lead now. Check with them before marking it sent.` };
+    } catch (error) {
+      console.error("sentFromGmail lead check error:", error);
+    }
   }
   const out = await markSentFromGmail(item, user.email);
   refresh();
@@ -334,7 +423,11 @@ export async function markReplied(fd: FormData): Promise<void> {
   const user = await requirePermission("outbox.send");
   const item = await findItem(fd);
   if (!item || !OUTCOME_FROM.Replied.includes(item.status)) redirect("/reach-out?tab=sent");
-  await markOutboxReplied(item, user.email);
+  try {
+    await markOutboxReplied(item, user.email);
+  } catch (error) {
+    console.error("markReplied error:", error);
+  }
   refresh();
   redirect("/reach-out?tab=sent&notice=replied");
 }
@@ -343,7 +436,11 @@ export async function markOptedOut(fd: FormData): Promise<void> {
   const user = await requirePermission("outbox.send");
   const item = await findItem(fd);
   if (!item || !OUTCOME_FROM["Opted out"].includes(item.status)) redirect("/reach-out?tab=sent");
-  await markOutboxOptedOut(item, user.email);
+  try {
+    await markOutboxOptedOut(item, user.email);
+  } catch (error) {
+    console.error("markOptedOut error:", error);
+  }
   refresh();
   redirect("/reach-out?tab=sent&notice=optedout");
 }
@@ -352,7 +449,11 @@ export async function markBounced(fd: FormData): Promise<void> {
   const user = await requirePermission("outbox.send");
   const item = await findItem(fd);
   if (!item || !OUTCOME_FROM.Bounced.includes(item.status)) redirect("/reach-out?tab=sent");
-  await markOutboxBounced(item, user.email);
+  try {
+    await markOutboxBounced(item, user.email);
+  } catch (error) {
+    console.error("markBounced error:", error);
+  }
   refresh();
   redirect("/reach-out?tab=sent&notice=bounced");
 }
@@ -361,7 +462,15 @@ export async function writeFollowUp(fd: FormData): Promise<void> {
   const user = await requirePermission("outbox.send");
   const item = await findItem(fd);
   if (!item || item.status !== "Sent") redirect("/reach-out?tab=sent");
-  const db = await getDb();
+
+  let db;
+  try {
+    db = await getDb();
+  } catch (error) {
+    console.error("writeFollowUp database error:", error);
+    redirect("/reach-out?tab=sent&notice=error");
+    return;
+  }
 
   const rows = await db.select().from(schema.outbox).where(samePerson(item));
   const waiting = rows.find((r) => r.status === "Drafted");
@@ -376,23 +485,30 @@ export async function writeFollowUp(fd: FormData): Promise<void> {
   const subject = /^re:/i.test(item.subject.trim()) ? item.subject.trim() : `Re: ${item.subject.trim()}`;
   const body = `Hey ${firstName},\n\n${FOLLOW_UP_PLACEHOLDER}\n\n${business.sender.firstName}`;
 
-  const [created] = await db
-    .insert(schema.outbox)
-    .values({
-      leadId: item.leadId,
-      side: item.side,
-      name: item.name,
-      company: item.company,
-      toEmail: normEmail(item.toEmail) || item.toEmail,
-      emailStatus: lead && normEmail(lead.email) === normEmail(item.toEmail) ? lead.emailStatus : item.emailStatus,
-      type,
-      subject: subject.slice(0, 200),
-      body,
-      status: "Drafted",
-      draftedOn: todayIST(),
-      notes: `Follow-up started by ${user.email}`,
-    })
-    .returning({ id: schema.outbox.id });
+  let created: { id: number } | undefined;
+  try {
+    [created] = await db
+      .insert(schema.outbox)
+      .values({
+        leadId: item.leadId,
+        side: item.side,
+        name: item.name,
+        company: item.company,
+        toEmail: normEmail(item.toEmail) || item.toEmail,
+        emailStatus: lead && normEmail(lead.email) === normEmail(item.toEmail) ? lead.emailStatus : item.emailStatus,
+        type,
+        subject: subject.slice(0, 200),
+        body,
+        status: "Drafted",
+        draftedOn: todayIST(),
+        notes: `Follow-up started by ${user.email}`,
+      })
+      .returning({ id: schema.outbox.id });
+  } catch (error) {
+    console.error("writeFollowUp insert error:", error);
+    redirect("/reach-out?tab=sent&notice=error");
+    return;
+  }
   refresh();
   redirect(`/reach-out?draft=${created.id}&notice=followup`);
 }
@@ -414,26 +530,55 @@ export async function setContactOutcome(fd: FormData): Promise<void> {
   const id = optInt(fd.get("id"));
   const outcome = pick(fstr(fd.get("outcome")), CONTACT_OUTCOMES);
   if (!id || id < 1 || !outcome) return;
-  const db = await getDb();
+
+  let db;
+  try {
+    db = await getDb();
+  } catch (error) {
+    console.error("setContactOutcome database error:", error);
+    refresh();
+    return;
+  }
+
   const row = await db.query.contacted.findFirst({ where: eq(schema.contacted.id, id) });
   if (!row || row.outcome === outcome) return;
-  await db.update(schema.contacted).set({ outcome }).where(eq(schema.contacted.id, id));
+  try {
+    await db.update(schema.contacted).set({ outcome }).where(eq(schema.contacted.id, id));
+  } catch (error) {
+    console.error("setContactOutcome update error:", error);
+    refresh();
+    return;
+  }
 
   const target = OUTCOME_STATUS[outcome];
-  const lead = row.leadId && target ? await db.query.leads.findFirst({ where: eq(schema.leads.id, row.leadId) }) : null;
+  const lead = row.leadId && target ? (await db.query.leads.findFirst({ where: eq(schema.leads.id, row.leadId) })) ?? null : null;
   if (lead && target) {
     const side = lead.side as Side;
     const note = `${row.channel || "Reach out"}: marked ${outcome.toLowerCase()} in Reach out.`;
     if (target === "Lost") {
       if (!isWon(side, lead.status) && lead.status !== "Lost") {
-        await setLeadStatus(lead.id, "Lost", user.email, note);
-        await db.update(schema.leads).set({ nextStep: "", nextDate: null }).where(eq(schema.leads.id, lead.id));
+        try {
+          await setLeadStatus(lead.id, "Lost", user.email, note);
+          await db.update(schema.leads).set({ nextStep: "", nextDate: null }).where(eq(schema.leads.id, lead.id));
+        } catch (error) {
+          console.error("setContactOutcome Lost update error:", error);
+        }
       }
     } else {
       const now = stageIndex(side, lead.status);
-      if ((now >= 0 && now < stageIndex(side, target)) || lead.status === "Parked") await setLeadStatus(lead.id, target, user.email, note);
+      if ((now >= 0 && now < stageIndex(side, target)) || lead.status === "Parked") {
+        try {
+          await setLeadStatus(lead.id, target, user.email, note);
+        } catch (error) {
+          console.error("setContactOutcome status update error:", error);
+        }
+      }
       if (target === "Replied" && lead.nextStep.endsWith("if no reply")) {
-        await db.update(schema.leads).set({ nextStep: "Reply to them", nextDate: todayIST() }).where(eq(schema.leads.id, lead.id));
+        try {
+          await db.update(schema.leads).set({ nextStep: "Reply to them", nextDate: todayIST() }).where(eq(schema.leads.id, lead.id));
+        } catch (error) {
+          console.error("setContactOutcome next step update error:", error);
+        }
       }
     }
   }
@@ -453,29 +598,42 @@ export async function addContacted(fd: FormData): Promise<ActionResult> {
   if (emailRaw && !email) return { ok: false, message: "That email doesn't look right." };
   if (!channel) return { ok: false, message: "Pick how you reached them." };
 
-  const db = await getDb();
-  // Link it to the lead when we have one (same email, or same company).
-  const lead = await db.query.leads.findFirst({
-    where: and(
-      eq(schema.leads.side, "client"),
-      or(
-        email ? eq(schema.leads.email, email) : undefined,
-        company ? eq(sql`lower(${schema.leads.company})`, company.toLowerCase()) : undefined,
-      ) ?? sql`false`,
-    ),
-  });
+  let db;
+  let lead: typeof schema.leads.$inferSelect | null = null;
+  try {
+    db = await getDb();
+    // Link it to the lead when we have one (same email, or same company).
+    const found = await db.query.leads.findFirst({
+      where: and(
+        eq(schema.leads.side, "client"),
+        or(
+          email ? eq(schema.leads.email, email) : undefined,
+          company ? eq(sql`lower(${schema.leads.company})`, company.toLowerCase()) : undefined,
+        ) ?? sql`false`,
+      ),
+    });
+    lead = found ?? null;
+  } catch (error) {
+    console.error("addContacted database error:", error);
+    return { ok: false, message: "Couldn't save. Try again." };
+  }
 
-  await db.insert(schema.contacted).values({
-    side: "client",
-    company,
-    person,
-    email,
-    contactedOn: todayIST(),
-    channel,
-    outcome: "No reply",
-    notes: `${ADDED_BY_HAND} ${user.email}`,
-    leadId: lead?.id ?? null,
-  });
+  try {
+    await db.insert(schema.contacted).values({
+      side: "client",
+      company,
+      person,
+      email,
+      contactedOn: todayIST(),
+      channel,
+      outcome: "No reply",
+      notes: `${ADDED_BY_HAND} ${user.email}`,
+      leadId: lead?.id ?? null,
+    });
+  } catch (error) {
+    console.error("addContacted insert error:", error);
+    return { ok: false, message: "Couldn't save. Try again." };
+  }
   refresh();
   const who = person || company || email;
   return { ok: true, message: lead ? `Added ${who}, linked to their lead.` : `Added ${who}.` };
@@ -490,11 +648,16 @@ export async function claimDm(rawId: unknown): Promise<void> {
   const user = await requirePermission("leads.edit");
   const id = Number(rawId);
   if (!Number.isInteger(id) || id < 1 || id >= 2_147_483_647) return;
-  const db = await getDb();
-  const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, id) });
-  if (!lead || !(TO_REACH_STATUSES as readonly string[]).includes(lead.status)) return;
-  if (await heldByOther(lead, user.email)) return; // someone else is on it: no second claim
-  await logDmClaim(id, reachOutMethod(lead), user.email);
+
+  try {
+    const db = await getDb();
+    const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, id) });
+    if (!lead || !(TO_REACH_STATUSES as readonly string[]).includes(lead.status)) return;
+    if (await heldByOther(lead, user.email)) return; // someone else is on it: no second claim
+    await logDmClaim(id, reachOutMethod(lead), user.email);
+  } catch (error) {
+    console.error("claimDm database error:", error);
+  }
 }
 
 /** "Done": I sent it by hand. Moves the lead to Contacted, unless someone else already did. */
@@ -503,8 +666,20 @@ export async function dmDone(fd: FormData): Promise<void> {
   const id = optInt(fd.get("leadId"));
   const back = `/reach-out?tab=dms${fd.get("all") === "1" ? "&all=1" : ""}`;
   if (!id || id < 1) redirect(back);
-  const db = await getDb();
-  const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, id) });
+
+  let db;
+  let lead: typeof schema.leads.$inferSelect | null = null;
+  try {
+    db = await getDb();
+    const found = await db.query.leads.findFirst({ where: eq(schema.leads.id, id) });
+    lead = found ?? null;
+  } catch (error) {
+    console.error("dmDone database error:", error);
+    refresh();
+    redirect(`${back}&notice=error`);
+    return;
+  }
+
   if (!lead) redirect(back);
   if (!(TO_REACH_STATUSES as readonly string[]).includes(lead.status)) {
     refresh();
@@ -525,7 +700,13 @@ export async function takeOverAction(fd: FormData): Promise<void> {
   const id = optInt(fd.get("leadId"));
   const raw = String(fd.get("back") ?? "");
   const back = raw.startsWith("/reach-out") ? raw : "/reach-out";
-  if (id && id > 0) await takeOverLead(id, user.email);
+  if (id && id > 0) {
+    try {
+      await takeOverLead(id, user.email);
+    } catch (error) {
+      console.error("takeOverAction error:", error);
+    }
+  }
   refresh();
   redirect(back);
 }

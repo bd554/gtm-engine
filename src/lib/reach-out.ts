@@ -48,36 +48,51 @@ const worthReaching = (minScore: number) =>
 
 /** Leads waiting for a DM or public reply (the sidebar badge and the DM tab). */
 export async function dmsWaitingCount(minScore = DM_MIN_SCORE): Promise<number> {
-  const db = await getDb();
-  const L = schema.leads;
-  const [{ n }] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(L)
-    .where(and(eq(L.side, "client"), eq(L.archived, false), inArray(L.status, [...TO_REACH_STATUSES]), worthReaching(minScore), notEmail));
-  return n;
+  try {
+    const db = await getDb();
+    const L = schema.leads;
+    const [{ n }] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(L)
+      .where(and(eq(L.side, "client"), eq(L.archived, false), inArray(L.status, [...TO_REACH_STATUSES]), worthReaching(minScore), notEmail));
+    return n;
+  } catch (error) {
+    console.error("dmsWaitingCount database error:", error);
+    return 0;
+  }
 }
 
 /** The leads behind dmsWaitingCount, best first. */
 export async function dmsWaiting(opts: { minScore?: number; limit?: number } = {}): Promise<Lead[]> {
-  const db = await getDb();
-  const L = schema.leads;
-  return db
-    .select()
-    .from(L)
-    .where(and(eq(L.side, "client"), eq(L.archived, false), inArray(L.status, [...TO_REACH_STATUSES]), worthReaching(opts.minScore ?? DM_MIN_SCORE), notEmail))
-    .orderBy(sql`${L.score} desc`, sql`${L.createdAt} desc`)
-    .limit(opts.limit ?? 200);
+  try {
+    const db = await getDb();
+    const L = schema.leads;
+    return await db
+      .select()
+      .from(L)
+      .where(and(eq(L.side, "client"), eq(L.archived, false), inArray(L.status, [...TO_REACH_STATUSES]), worthReaching(opts.minScore ?? DM_MIN_SCORE), notEmail))
+      .orderBy(sql`${L.score} desc`, sql`${L.createdAt} desc`)
+      .limit(opts.limit ?? 200);
+  } catch (error) {
+    console.error("dmsWaiting database error:", error);
+    return [];
+  }
 }
 
 /** Change how we'll reach this lead. */
 export async function setReachOutMethod(leadId: number, method: ReachOutMethod, actor: string): Promise<Lead | null> {
-  const db = await getDb();
-  const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
-  if (!lead) return null;
-  if (reachOutMethod(lead) === method && lead.channel === method) return lead;
-  const [updated] = await db.update(schema.leads).set({ channel: method }).where(eq(schema.leads.id, leadId)).returning();
-  await addLeadNote(leadId, `Reach out by: ${method}.`, actor);
-  return updated;
+  try {
+    const db = await getDb();
+    const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
+    if (!lead) return null;
+    if (reachOutMethod(lead) === method && lead.channel === method) return lead;
+    const [updated] = await db.update(schema.leads).set({ channel: method }).where(eq(schema.leads.id, leadId)).returning();
+    await addLeadNote(leadId, `Reach out by: ${method}.`, actor);
+    return updated;
+  } catch (error) {
+    console.error("setReachOutMethod database error:", error);
+    return null;
+  }
 }
 
 /**
@@ -86,36 +101,41 @@ export async function setReachOutMethod(leadId: number, method: ReachOutMethod, 
  * never-pitch-twice list (the contacted table).
  */
 export async function markReachedOut(leadId: number, actor: string, note = "", opts: { method?: ReachOutMethod } = {}): Promise<Lead | null> {
-  const db = await getDb();
-  const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
-  if (!lead) return null;
-  const method = opts.method ?? reachOutMethod(lead);
-  const today = todayIST();
-  const updated = await setLeadStatus(leadId, "Contacted", actor, note || `Reached out by ${method}.`);
-  await claimLead(leadId, actor);
-  await db
-    .update(schema.leads)
-    .set({
-      channel: method,
-      contactedOn: lead.contactedOn ?? today,
-      nextStep: lead.nextStep || "Follow up if no reply",
-      nextDate: lead.nextDate && lead.nextDate > today ? lead.nextDate : addDays(today, 4),
-    })
-    .where(eq(schema.leads.id, leadId));
-  const already = await db.query.contacted.findFirst({ where: and(eq(schema.contacted.leadId, leadId), eq(schema.contacted.channel, method)) });
-  if (!already) {
-    await db.insert(schema.contacted).values({
-      side: lead.side,
-      company: lead.company,
-      website: lead.website,
-      person: lead.name,
-      email: lead.email,
-      contactedOn: today,
-      channel: method,
-      outcome: "No reply",
-      notes: note,
-      leadId,
-    });
+  try {
+    const db = await getDb();
+    const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
+    if (!lead) return null;
+    const method = opts.method ?? reachOutMethod(lead);
+    const today = todayIST();
+    const updated = await setLeadStatus(leadId, "Contacted", actor, note || `Reached out by ${method}.`);
+    await claimLead(leadId, actor);
+    await db
+      .update(schema.leads)
+      .set({
+        channel: method,
+        contactedOn: lead.contactedOn ?? today,
+        nextStep: lead.nextStep || "Follow up if no reply",
+        nextDate: lead.nextDate && lead.nextDate > today ? lead.nextDate : addDays(today, 4),
+      })
+      .where(eq(schema.leads.id, leadId));
+    const already = await db.query.contacted.findFirst({ where: and(eq(schema.contacted.leadId, leadId), eq(schema.contacted.channel, method)) });
+    if (!already) {
+      await db.insert(schema.contacted).values({
+        side: lead.side,
+        company: lead.company,
+        website: lead.website,
+        person: lead.name,
+        email: lead.email,
+        contactedOn: today,
+        channel: method,
+        outcome: "No reply",
+        notes: note,
+        leadId,
+      });
+    }
+    return updated;
+  } catch (error) {
+    console.error("markReachedOut database error:", error);
+    return null;
   }
-  return updated;
 }

@@ -67,11 +67,11 @@ export async function DmsTab({
   }
   const weak = everyone - strong;
   const ids = leads.map((l) => l.id);
-  const db = await getDb();
   let claims: Map<number, Mark> = new Map();
   let holders: Map<number, Holder> = new Map();
   let drafts: { id: number; leadId: number | null }[] = [];
   try {
+    const db = await getDb();
     [claims, holders, drafts] = await Promise.all([
       dmClaims(ids),
       holdersFor(leads, me),

@@ -21,7 +21,11 @@ export async function setReachOutAction(fd: FormData): Promise<void> {
   const id = parseId(fd.get("leadId"));
   const method = fstr(fd.get("method")) as ReachOutMethod;
   if (!id || !REACH_OUT_METHODS.includes(method)) return;
-  await setReachOutMethod(id, method, user.email);
+  try {
+    await setReachOutMethod(id, method, user.email);
+  } catch (error) {
+    console.error("setReachOutAction database error:", error);
+  }
   refreshAll(id);
 }
 
@@ -30,13 +34,25 @@ export async function markReachedOutAction(fd: FormData): Promise<void> {
   const id = parseId(fd.get("leadId"));
   if (!id) return;
   // The claim lock: a teammate's lead is only marked by them, or after "Take over" (Owner on the lead page).
-  const db = await getDb();
-  const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, id) });
+  let lead: typeof schema.leads.$inferSelect | null = null;
+  try {
+    const db = await getDb();
+    const found = await db.query.leads.findFirst({ where: eq(schema.leads.id, id) });
+    lead = found ?? null;
+  } catch (error) {
+    console.error("markReachedOutAction database error:", error);
+    refreshAll(id);
+    return;
+  }
   if (!lead || (await heldByOther(lead, user.email))) {
     refreshAll(id);
     return;
   }
-  await markReachedOut(id, user.email, fstr(fd.get("note")).slice(0, 500));
+  try {
+    await markReachedOut(id, user.email, fstr(fd.get("note")).slice(0, 500));
+  } catch (error) {
+    console.error("markReachedOutAction error:", error);
+  }
   refreshAll(id);
 }
 
@@ -48,6 +64,10 @@ export async function setOwnerAction(fd: FormData): Promise<void> {
   const raw = fstr(fd.get("owner"));
   const owner = raw === "me" ? user.id : raw ? parseId(raw) : null;
   if (raw && !owner) return;
-  await setLeadOwner(id, owner, user.email);
+  try {
+    await setLeadOwner(id, owner, user.email);
+  } catch (error) {
+    console.error("setOwnerAction database error:", error);
+  }
   refreshAll(id);
 }

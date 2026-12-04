@@ -24,16 +24,21 @@ export async function addPerson(formData: FormData): Promise<ActionResult> {
   const name = clip(120).parse(fstr(formData.get("name")));
   if (!email || !role.success) return { ok: false, message: "That doesn't look like an email address." };
 
-  const db = await getDb();
-  const inserted = await db
-    .insert(schema.users)
-    .values({ email, name, role: role.data, active: true })
-    .onConflictDoNothing({ target: schema.users.email })
-    .returning({ id: schema.users.id });
-  if (!inserted.length) return { ok: false, message: "That email is already on the team. Edit them in the list instead." };
-  revalidatePath("/team");
-  const loginInfo = AUTH_ENABLED ? `sign in at ${env.appUrl}/login with ${email} and get a link. ` : "";
-  return { ok: true, message: `Added. ${loginInfo}No invite email is sent, so tell them yourself.` };
+  try {
+    const db = await getDb();
+    const inserted = await db
+      .insert(schema.users)
+      .values({ email, name, role: role.data, active: true })
+      .onConflictDoNothing({ target: schema.users.email })
+      .returning({ id: schema.users.id });
+    if (!inserted.length) return { ok: false, message: "That email is already on the team. Edit them in the list instead." };
+    revalidatePath("/team");
+    const loginInfo = AUTH_ENABLED ? `sign in at ${env.appUrl}/login with ${email} and get a link. ` : "";
+    return { ok: true, message: `Added. ${loginInfo}No invite email is sent, so tell them yourself.` };
+  } catch (error) {
+    console.error("addPerson database error:", error);
+    return { ok: false, message: "Database unavailable. Please try again later." };
+  }
 }
 
 /** Change name, role or active (the Edit pop-up). Never leaves the team without an active admin. */
@@ -53,27 +58,32 @@ export async function updatePerson(formData: FormData): Promise<ActionResult> {
   }
   if (bookingUrl && !/^https:\/\/\S+$/.test(bookingUrl)) return { ok: false, message: "The booking link must start with https://." };
 
-  const db = await getDb();
-  const target = await db.query.users.findFirst({ where: eq(schema.users.id, id) });
-  if (!target) return { ok: false, message: "Couldn't find that person. Reload the page." };
+  try {
+    const db = await getDb();
+    const target = await db.query.users.findFirst({ where: eq(schema.users.id, id) });
+    if (!target) return { ok: false, message: "Couldn't find that person. Reload the page." };
 
-  if (target.id === me.id && !active) return { ok: false, message: "You can't switch yourself off. Ask another admin to do it." };
+    if (target.id === me.id && !active) return { ok: false, message: "You can't switch yourself off. Ask another admin to do it." };
 
-  const wasActiveAdmin = target.role === "admin" && target.active;
-  const staysActiveAdmin = role.data === "admin" && active;
-  if (wasActiveAdmin && !staysActiveAdmin) {
-    const [{ others }] = await db
-      .select({ others: sql<number>`count(*)::int` })
-      .from(schema.users)
-      .where(and(eq(schema.users.role, "admin"), eq(schema.users.active, true), ne(schema.users.id, id)));
-    if (others === 0) return { ok: false, message: "There must always be at least one active admin. Make someone else an admin first." };
+    const wasActiveAdmin = target.role === "admin" && target.active;
+    const staysActiveAdmin = role.data === "admin" && active;
+    if (wasActiveAdmin && !staysActiveAdmin) {
+      const [{ others }] = await db
+        .select({ others: sql<number>`count(*)::int` })
+        .from(schema.users)
+        .where(and(eq(schema.users.role, "admin"), eq(schema.users.active, true), ne(schema.users.id, id)));
+      if (others === 0) return { ok: false, message: "There must always be at least one active admin. Make someone else an admin first." };
+    }
+
+    await db.update(schema.users).set({ name, role: role.data, active, sendFrom, title, bookingUrl }).where(eq(schema.users.id, id));
+    // Someone switched off is signed out everywhere straight away.
+    if (!active) await db.delete(schema.sessions).where(eq(schema.sessions.userId, id));
+    revalidatePath("/team");
+    return { ok: true, message: "Saved." };
+  } catch (error) {
+    console.error("updatePerson database error:", error);
+    return { ok: false, message: "Database unavailable. Please try again later." };
   }
-
-  await db.update(schema.users).set({ name, role: role.data, active, sendFrom, title, bookingUrl }).where(eq(schema.users.id, id));
-  // Someone switched off is signed out everywhere straight away.
-  if (!active) await db.delete(schema.sessions).where(eq(schema.sessions.userId, id));
-  revalidatePath("/team");
-  return { ok: true, message: "Saved." };
 }
 
 /** End every session a person has (they sign in again with a new link). Signing yourself out goes to the sign-in page (or home if auth is disabled). */
@@ -81,13 +91,18 @@ export async function signOutEverywhere(formData: FormData): Promise<ActionResul
   const me = await requirePermission("team.manage");
   const id = optInt(formData.get("id"));
   if (!id) return { ok: false, message: "Something was missing. Try again." };
-  const db = await getDb();
-  const target = await db.query.users.findFirst({ where: eq(schema.users.id, id) });
-  if (!target) return { ok: false, message: "Couldn't find that person. Reload the page." };
-  await db.delete(schema.sessions).where(eq(schema.sessions.userId, id));
-  if (id === me.id) redirect(AUTH_ENABLED ? "/login" : "/");
-  revalidatePath("/team");
-  return { ok: true, message: `${target.name || target.email} is signed out everywhere.` };
+  try {
+    const db = await getDb();
+    const target = await db.query.users.findFirst({ where: eq(schema.users.id, id) });
+    if (!target) return { ok: false, message: "Couldn't find that person. Reload the page." };
+    await db.delete(schema.sessions).where(eq(schema.sessions.userId, id));
+    if (id === me.id) redirect(AUTH_ENABLED ? "/login" : "/");
+    revalidatePath("/team");
+    return { ok: true, message: `${target.name || target.email} is signed out everywhere.` };
+  } catch (error) {
+    console.error("signOutEverywhere database error:", error);
+    return { ok: false, message: "Database unavailable. Please try again later." };
+  }
 }
 
 /**
@@ -104,7 +119,12 @@ export async function saveMemberPermissions(formData: FormData): Promise<ActionR
     const ticked = new Set(formData.getAll("perm").map(String));
     perms = ALL_PERMISSIONS.filter((p) => ticked.has(p));
   }
-  await setSetting("rbac.memberPermissions", perms, me.email);
-  revalidatePath("/", "layout");
-  return { ok: true, message: "Saved. Members get the change on their next click." };
+  try {
+    await setSetting("rbac.memberPermissions", perms, me.email);
+    revalidatePath("/", "layout");
+    return { ok: true, message: "Saved. Members get the change on their next click." };
+  } catch (error) {
+    console.error("saveMemberPermissions database error:", error);
+    return { ok: false, message: "Database unavailable. Please try again later." };
+  }
 }

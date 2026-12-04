@@ -54,33 +54,43 @@ export function dedupeKeyFor(input: Pick<LeadInput, "side" | "signalLink" | "ema
 
 /** Is this email / domain / company on the never-email list? Returns the reason or null. */
 export async function suppressionReason(opts: { email?: string | null; website?: string | null; company?: string | null }): Promise<string | null> {
-  const db = await getDb();
-  const email = normEmail(opts.email);
-  const emailDomain = email ? email.split("@")[1] : "";
-  const domain = bareDomain(opts.website) || (emailDomain && !FREE_MAIL_DOMAINS.has(emailDomain) ? emailDomain : "");
-  const company = normCompany(opts.company);
-  const conds = [
-    email ? and(eq(schema.suppression.kind, "email"), eq(schema.suppression.value, email)) : undefined,
-    domain ? and(eq(schema.suppression.kind, "domain"), eq(schema.suppression.value, domain)) : undefined,
-    company ? and(eq(schema.suppression.kind, "company"), eq(schema.suppression.value, company)) : undefined,
-  ].filter(Boolean);
-  if (!conds.length) return null;
-  const row = await db.query.suppression.findFirst({ where: or(...conds) });
-  return row ? `${row.reason} (${row.kind}: ${row.value})` : null;
+  try {
+    const db = await getDb();
+    const email = normEmail(opts.email);
+    const emailDomain = email ? email.split("@")[1] : "";
+    const domain = bareDomain(opts.website) || (emailDomain && !FREE_MAIL_DOMAINS.has(emailDomain) ? emailDomain : "");
+    const company = normCompany(opts.company);
+    const conds = [
+      email ? and(eq(schema.suppression.kind, "email"), eq(schema.suppression.value, email)) : undefined,
+      domain ? and(eq(schema.suppression.kind, "domain"), eq(schema.suppression.value, domain)) : undefined,
+      company ? and(eq(schema.suppression.kind, "company"), eq(schema.suppression.value, company)) : undefined,
+    ].filter(Boolean);
+    if (!conds.length) return null;
+    const row = await db.query.suppression.findFirst({ where: or(...conds) });
+    return row ? `${row.reason} (${row.kind}: ${row.value})` : null;
+  } catch (error) {
+    console.error("suppressionReason database error:", error);
+    return null;
+  }
 }
 
 /** Has this person or company already been pitched? (Contacted list) */
 export async function previouslyContacted(opts: { email?: string | null; company?: string | null; side: Side }): Promise<string | null> {
-  const db = await getDb();
-  const email = normEmail(opts.email);
-  const company = (opts.company ?? "").trim();
-  const conds = [
-    email ? eq(sql`lower(${schema.contacted.email})`, email) : undefined,
-    company && opts.side === "client" ? eq(sql`lower(${schema.contacted.company})`, company.toLowerCase()) : undefined,
-  ].filter(Boolean);
-  if (!conds.length) return null;
-  const row = await db.query.contacted.findFirst({ where: or(...conds) });
-  return row ? `Already contacted on ${row.contactedOn} by ${row.channel || "unknown channel"} (${row.outcome})` : null;
+  try {
+    const db = await getDb();
+    const email = normEmail(opts.email);
+    const company = (opts.company ?? "").trim();
+    const conds = [
+      email ? eq(sql`lower(${schema.contacted.email})`, email) : undefined,
+      company && opts.side === "client" ? eq(sql`lower(${schema.contacted.company})`, company.toLowerCase()) : undefined,
+    ].filter(Boolean);
+    if (!conds.length) return null;
+    const row = await db.query.contacted.findFirst({ where: or(...conds) });
+    return row ? `Already contacted on ${row.contactedOn} by ${row.channel || "unknown channel"} (${row.outcome})` : null;
+  } catch (error) {
+    console.error("previouslyContacted database error:", error);
+    return null;
+  }
 }
 
 /**
@@ -88,27 +98,32 @@ export async function previouslyContacted(opts: { email?: string | null; company
  * person in the last 14 days is a second, separate signal.
  */
 async function hasRecentSibling(opts: { company: string; profileLink?: string | null; dedupeKey: string }): Promise<boolean> {
-  const company = normCompany(opts.company);
-  const profile = (opts.profileLink ?? "").trim();
-  if (!company && !profile) return false;
-  const db = await getDb();
-  const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
-  const row = await db
-    .select({ id: schema.leads.id })
-    .from(schema.leads)
-    .where(
-      and(
-        eq(schema.leads.side, "client"),
-        sql`${schema.leads.createdAt} >= ${since}::timestamptz`,
-        sql`${schema.leads.dedupeKey} <> ${opts.dedupeKey}`,
-        or(
-          company ? sql`lower(trim(${schema.leads.company})) = ${company}` : undefined,
-          profile ? eq(schema.leads.profileLink, profile) : undefined,
+  try {
+    const company = normCompany(opts.company);
+    const profile = (opts.profileLink ?? "").trim();
+    if (!company && !profile) return false;
+    const db = await getDb();
+    const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+    const row = await db
+      .select({ id: schema.leads.id })
+      .from(schema.leads)
+      .where(
+        and(
+          eq(schema.leads.side, "client"),
+          sql`${schema.leads.createdAt} >= ${since}::timestamptz`,
+          sql`${schema.leads.dedupeKey} <> ${opts.dedupeKey}`,
+          or(
+            company ? sql`lower(trim(${schema.leads.company})) = ${company}` : undefined,
+            profile ? eq(schema.leads.profileLink, profile) : undefined,
+          ),
         ),
-      ),
-    )
-    .limit(1);
-  return row.length > 0;
+      )
+      .limit(1);
+    return row.length > 0;
+  } catch (error) {
+    console.error("hasRecentSibling database error:", error);
+    return false;
+  }
 }
 
 /** The stored fact sheet: the facts, the points and when it was scored. */
@@ -389,73 +404,96 @@ export async function applyScore(
 
 /** Change a lead's status, keeping the timeline and won/contacted dates right. */
 export async function setLeadStatus(leadId: number, status: string, actor: string, note = ""): Promise<Lead | null> {
-  const db = await getDb();
-  const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
-  if (!lead) return null;
-  const side = lead.side as Side;
-  if (!statusesFor(side).includes(status) || status === lead.status) return lead;
+  try {
+    const db = await getDb();
+    const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
+    if (!lead) return null;
+    const side = lead.side as Side;
+    if (!statusesFor(side).includes(status) || status === lead.status) return lead;
 
-  const today = todayIST();
-  const patch: Partial<NewLead> = { status };
-  if (status === "Contacted" && !lead.contactedOn) patch.contactedOn = today;
-  if (isWon(side, status) && !lead.wonOn) patch.wonOn = today;
+    const today = todayIST();
+    const patch: Partial<NewLead> = { status };
+    if (status === "Contacted" && !lead.contactedOn) patch.contactedOn = today;
+    if (isWon(side, status) && !lead.wonOn) patch.wonOn = today;
 
-  // Whoever moves an unowned lead on takes it.
-  if (!lead.ownerUserId) {
-    const me = await userIdByEmail(actor);
-    if (me) patch.ownerUserId = me;
+    // Whoever moves an unowned lead on takes it.
+    if (!lead.ownerUserId) {
+      const me = await userIdByEmail(actor);
+      if (me) patch.ownerUserId = me;
+    }
+    const [updated] = await db.update(schema.leads).set(patch).where(eq(schema.leads.id, leadId)).returning();
+    await db.insert(schema.leadEvents).values({
+      leadId,
+      type: "status",
+      fromStatus: lead.status,
+      toStatus: status,
+      body: note,
+      actor,
+    });
+    if (status === "Replied") await notifyLeadUpdate(updated, "reply");
+    if (status === "Call booked" || status === "Call done") await notifyLeadUpdate(updated, "call");
+    return updated;
+  } catch (error) {
+    console.error("setLeadStatus database error:", error);
+    return null;
   }
-  const [updated] = await db.update(schema.leads).set(patch).where(eq(schema.leads.id, leadId)).returning();
-  await db.insert(schema.leadEvents).values({
-    leadId,
-    type: "status",
-    fromStatus: lead.status,
-    toStatus: status,
-    body: note,
-    actor,
-  });
-  if (status === "Replied") await notifyLeadUpdate(updated, "reply");
-  if (status === "Call booked" || status === "Call done") await notifyLeadUpdate(updated, "call");
-  return updated;
 }
 
 /** Give an unowned lead to the person who just acted on it (Claude and the engine never own leads). */
 export async function claimLead(leadId: number, actor: string): Promise<void> {
-  const me = await userIdByEmail(actor);
-  if (!me) return;
-  const db = await getDb();
-  await db
-    .update(schema.leads)
-    .set({ ownerUserId: me })
-    .where(and(eq(schema.leads.id, leadId), isNull(schema.leads.ownerUserId)));
+  try {
+    const me = await userIdByEmail(actor);
+    if (!me) return;
+    const db = await getDb();
+    await db
+      .update(schema.leads)
+      .set({ ownerUserId: me })
+      .where(and(eq(schema.leads.id, leadId), isNull(schema.leads.ownerUserId)));
+  } catch (error) {
+    console.error("claimLead database error:", error);
+  }
 }
 
 /** Set (or clear) who is handling a lead, on the timeline. */
 export async function setLeadOwner(leadId: number, ownerUserId: number | null, actor: string): Promise<Lead | null> {
-  const db = await getDb();
-  const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
-  if (!lead) return null;
-  if ((lead.ownerUserId ?? null) === ownerUserId) return lead;
-  let who = "";
-  if (ownerUserId !== null) {
-    const u = await db.query.users.findFirst({ where: eq(schema.users.id, ownerUserId) });
-    if (!u || !u.active) return lead;
-    who = firstOf(u.name, u.email);
+  try {
+    const db = await getDb();
+    const lead = await db.query.leads.findFirst({ where: eq(schema.leads.id, leadId) });
+    if (!lead) return null;
+    if ((lead.ownerUserId ?? null) === ownerUserId) return lead;
+    let who = "";
+    if (ownerUserId !== null) {
+      const u = await db.query.users.findFirst({ where: eq(schema.users.id, ownerUserId) });
+      if (!u || !u.active) return lead;
+      who = firstOf(u.name, u.email);
+    }
+    const [updated] = await db.update(schema.leads).set({ ownerUserId }).where(eq(schema.leads.id, leadId)).returning();
+    await db.insert(schema.leadEvents).values({ leadId, type: "owner", body: who ? `Owner: ${who}.` : "No owner.", actor });
+    return updated;
+  } catch (error) {
+    console.error("setLeadOwner database error:", error);
+    return null;
   }
-  const [updated] = await db.update(schema.leads).set({ ownerUserId }).where(eq(schema.leads.id, leadId)).returning();
-  await db.insert(schema.leadEvents).values({ leadId, type: "owner", body: who ? `Owner: ${who}.` : "No owner.", actor });
-  return updated;
 }
 
 export async function addLeadNote(leadId: number, body: string, actor: string): Promise<void> {
-  const db = await getDb();
-  await db.insert(schema.leadEvents).values({ leadId, type: "note", body, actor });
+  try {
+    const db = await getDb();
+    await db.insert(schema.leadEvents).values({ leadId, type: "note", body, actor });
+  } catch (error) {
+    console.error("addLeadNote database error:", error);
+  }
 }
 
 /** Leads by id, in one query (for Outbox joins and the like). */
 export async function leadsByIds(ids: number[]): Promise<Map<number, Lead>> {
   if (!ids.length) return new Map();
-  const db = await getDb();
-  const rows = await db.select().from(schema.leads).where(inArray(schema.leads.id, ids));
-  return new Map(rows.map((r) => [r.id, r]));
+  try {
+    const db = await getDb();
+    const rows = await db.select().from(schema.leads).where(inArray(schema.leads.id, ids));
+    return new Map(rows.map((r) => [r.id, r]));
+  } catch (error) {
+    console.error("leadsByIds database error:", error);
+    return new Map();
+  }
 }

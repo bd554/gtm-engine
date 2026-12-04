@@ -42,16 +42,23 @@ export async function aiBudget(): Promise<AiBudget> {
   const today = todayIST();
   const monthStart = `${today.slice(0, 7)}-01`;
   const tu = schema.toolUsage;
-  const db = await getDb();
-  const [row] = await db
-    .select({
-      spent: sql<number>`coalesce(sum(${tu.used}), 0)::float`,
-      spentToday: sql<number>`coalesce(sum(case when ${tu.date} = ${today} then ${tu.used} else 0 end), 0)::float`,
-    })
-    .from(tu)
-    .where(and(eq(tu.tool, "anthropic"), gte(tu.date, monthStart)));
-  const spentUsd = Number(row?.spent) || 0;
-  const spentTodayUsd = Number(row?.spentToday) || 0;
+
+  let spentUsd = 0;
+  let spentTodayUsd = 0;
+  try {
+    const db = await getDb();
+    const [row] = await db
+      .select({
+        spent: sql<number>`coalesce(sum(${tu.used}), 0)::float`,
+        spentToday: sql<number>`coalesce(sum(case when ${tu.date} = ${today} then ${tu.used} else 0 end), 0)::float`,
+      })
+      .from(tu)
+      .where(and(eq(tu.tool, "anthropic"), gte(tu.date, monthStart)));
+    spentUsd = Number(row?.spent) || 0;
+    spentTodayUsd = Number(row?.spentToday) || 0;
+  } catch (error) {
+    console.error("aiBudget database error:", error);
+  }
 
   // A budget of 0 means "no limit".
   const monthLeft = budgetUsd > 0 ? budgetUsd - spentUsd : null;

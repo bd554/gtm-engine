@@ -23,8 +23,13 @@ import { leadHref, SIDE_PATH, type Side } from "./side";
 async function findLead(v: FormDataEntryValue | null): Promise<Lead | null> {
   const id = parseId(v);
   if (!id) return null;
-  const db = await getDb();
-  return (await db.query.leads.findFirst({ where: eq(schema.leads.id, id) })) ?? null;
+  try {
+    const db = await getDb();
+    return (await db.query.leads.findFirst({ where: eq(schema.leads.id, id) })) ?? null;
+  } catch (error) {
+    console.error("findLead database error:", error);
+    return null;
+  }
 }
 
 function refresh(lead: Pick<Lead, "id" | "side">) {
@@ -55,8 +60,6 @@ export async function updateLeadAction(_prev: FormResult, fd: FormData): Promise
   const signal = Number(parsed.values.signal ?? lead.signal);
   patch.score = fit + signal;
 
-  const db = await getDb();
-  await db.update(schema.leads).set(patch).where(eq(schema.leads.id, lead.id));
   // Before and after for each change, so the daily lead run can learn from it.
   const short = (v: unknown) => {
     const t = v === null || v === undefined || v === "" ? "(empty)" : String(v).replace(/\s+/g, " ");
@@ -66,15 +69,23 @@ export async function updateLeadAction(_prev: FormResult, fd: FormData): Promise
   const changes = keys.map((k, i) => `${labels[i]} ${short(before[k])} → ${short(parsed.values[k])}`);
   if (lead.score !== patch.score) changes.push(`grade ${gradeCode(lead.fit, lead.signal)} → ${gradeCode(fit, signal)}`);
   const why = fstr(fd.get("why")).replace(/\s+/g, " ").slice(0, 300);
-  await db.insert(schema.leadEvents).values({
-    leadId: lead.id,
-    type: "edit",
-    body: `Changed ${changes.join("; ")}.${why ? ` Why: ${why}` : ""}`.slice(0, 1000),
-    actor: user.email,
-  });
-  if (fit !== lead.fit || signal !== lead.signal) await moveByScore(lead, fit, signal, user.email);
-  refresh(lead);
-  return { ok: true, message: `Saved. Changed ${labels.join(", ")}.` };
+
+  try {
+    const db = await getDb();
+    await db.update(schema.leads).set(patch).where(eq(schema.leads.id, lead.id));
+    await db.insert(schema.leadEvents).values({
+      leadId: lead.id,
+      type: "edit",
+      body: `Changed ${changes.join("; ")}.${why ? ` Why: ${why}` : ""}`.slice(0, 1000),
+      actor: user.email,
+    });
+    if (fit !== lead.fit || signal !== lead.signal) await moveByScore(lead, fit, signal, user.email);
+    refresh(lead);
+    return { ok: true, message: `Saved. Changed ${labels.join(", ")}.` };
+  } catch (error) {
+    console.error("updateLeadAction database error:", error);
+    return { ok: false, message: "Couldn't save. Try again." };
+  }
 }
 
 /**
@@ -97,18 +108,22 @@ export async function rerateLeadAction(fd: FormData): Promise<void> {
   const why = fstr(fd.get("why")).replace(/\s+/g, " ").slice(0, 300);
   if (fit === lead.fit && signal === lead.signal && !why) return;
   const score = fit + signal;
-  const db = await getDb();
-  await db.update(schema.leads).set({ fit, signal, score }).where(eq(schema.leads.id, lead.id));
-  const tier = tierFromScores(fit, signal);
-  await db.insert(schema.leadEvents).values({
-    leadId: lead.id,
-    type: "edit",
-    body: `Re-rated ${gradeCode(lead.fit, lead.signal)} → ${gradeCode(fit, signal)} (${tier}).${why ? ` Why: ${why}` : ""}`.slice(0, 1000),
-    actor: user.email,
-  });
-  await moveByScore(lead, fit, signal, user.email);
-  refresh(lead);
-  revalidatePath("/leads");
+  try {
+    const db = await getDb();
+    await db.update(schema.leads).set({ fit, signal, score }).where(eq(schema.leads.id, lead.id));
+    const tier = tierFromScores(fit, signal);
+    await db.insert(schema.leadEvents).values({
+      leadId: lead.id,
+      type: "edit",
+      body: `Re-rated ${gradeCode(lead.fit, lead.signal)} → ${gradeCode(fit, signal)} (${tier}).${why ? ` Why: ${why}` : ""}`.slice(0, 1000),
+      actor: user.email,
+    });
+    await moveByScore(lead, fit, signal, user.email);
+    refresh(lead);
+    revalidatePath("/leads");
+  } catch (error) {
+    console.error("rerateLeadAction database error:", error);
+  }
 }
 
 /** The team's own name for a lead. "" goes back to the person or company name. */
@@ -118,16 +133,20 @@ export async function renameLeadAction(fd: FormData): Promise<void> {
   if (!lead) return;
   const label = fstr(fd.get("label")).replace(/\s+/g, " ").trim().slice(0, 120);
   if (label === lead.label) return;
-  const db = await getDb();
-  await db.update(schema.leads).set({ label }).where(eq(schema.leads.id, lead.id));
-  await db.insert(schema.leadEvents).values({
-    leadId: lead.id,
-    type: "edit",
-    body: label ? `Named “${label}” for the team.` : "Took off the team's name.",
-    actor: user.email,
-  });
-  refresh(lead);
-  revalidatePath("/leads");
+  try {
+    const db = await getDb();
+    await db.update(schema.leads).set({ label }).where(eq(schema.leads.id, lead.id));
+    await db.insert(schema.leadEvents).values({
+      leadId: lead.id,
+      type: "edit",
+      body: label ? `Named "${label}" for the team.` : "Took off the team's name.",
+      actor: user.email,
+    });
+    refresh(lead);
+    revalidatePath("/leads");
+  } catch (error) {
+    console.error("renameLeadAction database error:", error);
+  }
 }
 
 /** The next step and its date (the small form on the lead page). */
@@ -139,15 +158,19 @@ export async function setNextStepAction(fd: FormData): Promise<void> {
   const rawDate = fstr(fd.get("nextDate"));
   const nextDate = isYmd(rawDate) ? rawDate : null;
   if (nextStep === lead.nextStep && nextDate === lead.nextDate) return;
-  const db = await getDb();
-  await db.update(schema.leads).set({ nextStep, nextDate }).where(eq(schema.leads.id, lead.id));
-  await db.insert(schema.leadEvents).values({
-    leadId: lead.id,
-    type: "edit",
-    body: nextStep || nextDate ? `Next step: ${[nextStep, nextDate].filter(Boolean).join(", ")}.` : "Cleared the next step.",
-    actor: user.email,
-  });
-  refresh(lead);
+  try {
+    const db = await getDb();
+    await db.update(schema.leads).set({ nextStep, nextDate }).where(eq(schema.leads.id, lead.id));
+    await db.insert(schema.leadEvents).values({
+      leadId: lead.id,
+      type: "edit",
+      body: nextStep || nextDate ? `Next step: ${[nextStep, nextDate].filter(Boolean).join(", ")}.` : "Cleared the next step.",
+      actor: user.email,
+    });
+    refresh(lead);
+  } catch (error) {
+    console.error("setNextStepAction database error:", error);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -161,12 +184,16 @@ export async function setStatusAction(fd: FormData): Promise<void> {
   const status = fstr(fd.get("quick")) || fstr(fd.get("status"));
   const note = fstr(fd.get("note")).slice(0, 2000);
   if (!statusesFor(lead.side as Side).includes(status)) return;
-  if (status === lead.status) {
-    if (note) await addLeadNote(lead.id, note, user.email);
-  } else {
-    await setLeadStatus(lead.id, status, user.email, note);
+  try {
+    if (status === lead.status) {
+      if (note) await addLeadNote(lead.id, note, user.email);
+    } else {
+      await setLeadStatus(lead.id, status, user.email, note);
+    }
+    refresh(lead);
+  } catch (error) {
+    console.error("setStatusAction database error:", error);
   }
-  refresh(lead);
 }
 
 export async function addNoteAction(fd: FormData): Promise<void> {
@@ -175,8 +202,12 @@ export async function addNoteAction(fd: FormData): Promise<void> {
   const raw = fd.get("body");
   const body = (typeof raw === "string" ? raw.replace(/\r\n/g, "\n").trim() : "").slice(0, 5000);
   if (!lead || !body) return;
-  await addLeadNote(lead.id, body, user.email);
-  refresh(lead);
+  try {
+    await addLeadNote(lead.id, body, user.email);
+    refresh(lead);
+  } catch (error) {
+    console.error("addNoteAction database error:", error);
+  }
 }
 
 export async function toggleArchiveAction(fd: FormData): Promise<void> {
@@ -184,10 +215,14 @@ export async function toggleArchiveAction(fd: FormData): Promise<void> {
   const lead = await findLead(fd.get("leadId"));
   if (!lead) return;
   const archived = !lead.archived;
-  const db = await getDb();
-  await db.update(schema.leads).set({ archived }).where(eq(schema.leads.id, lead.id));
-  await addLeadNote(lead.id, archived ? "Archived." : "Back from the archive.", user.email);
-  refresh(lead);
+  try {
+    const db = await getDb();
+    await db.update(schema.leads).set({ archived }).where(eq(schema.leads.id, lead.id));
+    await addLeadNote(lead.id, archived ? "Archived." : "Back from the archive.", user.email);
+    refresh(lead);
+  } catch (error) {
+    console.error("toggleArchiveAction database error:", error);
+  }
 }
 
 export async function suppressLeadAction(fd: FormData): Promise<void> {
@@ -200,11 +235,15 @@ export async function suppressLeadAction(fd: FormData): Promise<void> {
   if (!entry) return;
   const note = fstr(fd.get("note")).slice(0, 300) || `From lead #${lead.id}`;
 
-  const db = await getDb();
-  await db.insert(schema.suppression).values({ ...entry, reason: "Manual", note }).onConflictDoNothing();
-  await addLeadNote(lead.id, `Added to the never-email list (${entry.kind}: ${entry.value}).`, user.email);
-  refresh(lead);
-  revalidatePath("/leads/never-email");
+  try {
+    const db = await getDb();
+    await db.insert(schema.suppression).values({ ...entry, reason: "Manual", note }).onConflictDoNothing();
+    await addLeadNote(lead.id, `Added to the never-email list (${entry.kind}: ${entry.value}).`, user.email);
+    refresh(lead);
+    revalidatePath("/leads/never-email");
+  } catch (error) {
+    console.error("suppressLeadAction database error:", error);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -233,25 +272,30 @@ export async function draftEmailAction(_prev: FormResult, fd: FormData): Promise
   const sameAsLead = to === normEmail(lead.email);
   const emailStatus = sameAsLead && lead.emailStatus !== "None" ? lead.emailStatus : "Unverified";
 
-  const db = await getDb();
-  await db.insert(schema.outbox).values({
-    leadId: lead.id,
-    side: lead.side,
-    name: lead.name,
-    company: lead.company,
-    toEmail: to,
-    emailStatus,
-    type,
-    subject,
-    body,
-    status: "Drafted",
-    draftedOn: todayIST(),
-    notes: `Drafted by ${user.email}`,
-  });
-  refresh(lead);
-  return {
-    ok: true,
-    message: `Draft saved${emailStatus !== "Verified" ? ` (the address is ${emailStatus.toLowerCase()}, so check it before sending)` : ""}. Nothing is sent until you press Send in Reach out.`,
-    link: { href: "/reach-out", label: "Open Reach out" },
-  };
+  try {
+    const db = await getDb();
+    await db.insert(schema.outbox).values({
+      leadId: lead.id,
+      side: lead.side,
+      name: lead.name,
+      company: lead.company,
+      toEmail: to,
+      emailStatus,
+      type,
+      subject,
+      body,
+      status: "Drafted",
+      draftedOn: todayIST(),
+      notes: `Drafted by ${user.email}`,
+    });
+    refresh(lead);
+    return {
+      ok: true,
+      message: `Draft saved${emailStatus !== "Verified" ? ` (the address is ${emailStatus.toLowerCase()}, so check it before sending)` : ""}. Nothing is sent until you press Send in Reach out.`,
+      link: { href: "/reach-out", label: "Open Reach out" },
+    };
+  } catch (error) {
+    console.error("draftEmailAction database error:", error);
+    return { ok: false, message: "Couldn't save draft. Try again." };
+  }
 }
