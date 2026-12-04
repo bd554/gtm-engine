@@ -19,7 +19,7 @@ import { CONTACT_OUTCOMES } from "@/lib/vocab";
 import { isTracked, openLabel, openStats, openTrackingSince } from "@/lib/opens";
 import { Avatar, ButtonLink, Card, CardHeader, EmptyState, FilterBar, Input, ShowMore, StatusPill, SubmitButton, buttonClass } from "@/components/ui";
 import { markBounced, markOptedOut, markReplied, setContactOutcome, writeFollowUp } from "./actions";
-import { contactedBy } from "./activity";
+import { contactedBy, type Mark } from "./activity";
 import { AutoSelect } from "./auto-select";
 import { ConfirmSubmit } from "./confirm-submit";
 import { leadHref } from "./links";
@@ -127,7 +127,12 @@ export async function SentTab({
   const emailAddrs = new Set(emails.map((e) => normEmail(e.toEmail)));
   const shown = contacts.filter((c) => !(c.channel.toLowerCase().includes("email") && ((c.leadId && emailLeads.has(c.leadId)) || (c.email && emailAddrs.has(normEmail(c.email))))));
   // Who reached them by hand: the person who moved the lead to Contacted that day, or who added the row.
-  const marks = await contactedBy([...new Set(shown.map((c) => c.leadId).filter((x): x is number => Boolean(x)))]);
+  let marks = new Map<number, Mark>();
+  try {
+    marks = await contactedBy([...new Set(shown.map((c) => c.leadId).filter((x): x is number => Boolean(x)))]);
+  } catch (error) {
+    console.error("SentTab contactedBy error:", error);
+  }
   const contactBy = (c: Contact): { by: string; note: string; added: boolean } => {
     if (c.notes.startsWith(ADDED_BY_HAND)) return { by: c.notes.slice(ADDED_BY_HAND.length).trim(), note: "", added: true };
     const m = c.leadId ? marks.get(c.leadId) : undefined;

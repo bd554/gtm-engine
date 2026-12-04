@@ -122,7 +122,12 @@ export async function EmailTab({
     }
   }
   // The claim lock: a teammate's lead can't be sent from here until it's taken over.
-  const holders = await holdersFor(leadRows, me);
+  let holders = new Map<number, Holder>();
+  try {
+    holders = await holdersFor(leadRows, me);
+  } catch (error) {
+    console.error("EmailTab holdersFor error:", error);
+  }
   const holderOf = (d: OutboxItem) => (d.leadId ? holders.get(d.leadId) : undefined);
   const leads = new Map(leadRows.map((l) => [l.id, l]));
   /** The last edit to this draft (made after it was drafted), if any. */

@@ -141,7 +141,12 @@ async function DoneNotice({ done, names, me }: { done: { kind: string; leadId: n
       </Notice>
     );
   }
-  const mark = (await contactedBy([lead.id])).get(lead.id);
+  let mark: Mark | undefined = undefined;
+  try {
+    mark = (await contactedBy([lead.id])).get(lead.id);
+  } catch (error) {
+    console.error("DoneNotice contactedBy error:", error);
+  }
   const by = mark ? who(mark.actor, names, me) : "";
   return (
     <Notice tone="warn" className="mb-4">
